@@ -94,6 +94,7 @@ const LANDCOVER = { grass: "#86a35f", wood: "#5d7f45", farmland: "#a9b27a", sand
 const LANDUSE = { residential: "#b3b0a6", commercial: "#b7aca8", industrial: "#aaa59f", retail: "#b9aca6", railway: "#a49e95", cemetery: "#8fa77a", hospital: "#bfb2ad", school: "#b9b09a", university: "#b9b09a", college: "#b9b09a", stadium: "#8aa65d", pitch: "#7fa857", playground: "#9fb87b", quarry: "#a8a29a", military: "#a6a99a" };
 const WALLS = [[0.62, 0.32, 0.25], [0.68, 0.38, 0.29], [0.78, 0.66, 0.47], [0.82, 0.73, 0.58], [0.9, 0.88, 0.83], [0.93, 0.92, 0.88], [0.72, 0.7, 0.66], [0.58, 0.56, 0.54], [0.55, 0.27, 0.22]];
 const GLASSY = [[0.56, 0.64, 0.7], [0.62, 0.68, 0.72], [0.45, 0.52, 0.58]];
+const ROOFS_PITCHED = [[0.3, 0.31, 0.34], [0.36, 0.36, 0.39], [0.55, 0.27, 0.2], [0.62, 0.33, 0.24], [0.45, 0.24, 0.19], [0.26, 0.27, 0.3]]; // slate and clay tile
 const ROOFS = [[0.33, 0.33, 0.35], [0.4, 0.38, 0.37], [0.46, 0.3, 0.25], [0.5, 0.5, 0.5], [0.28, 0.29, 0.31]];
 const hash = (n) => { n = (n ^ 61) ^ (n >>> 16); n = n + (n << 3); n = n ^ (n >>> 4); n = Math.imul(n, 0x27d4eb2d); return ((n ^ (n >>> 15)) >>> 0) / 4294967296; };
 const hexRgb = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
@@ -185,7 +186,14 @@ function build(layers, dem, T, S, detail) {
     const f = layers.transportation_name.read(i); const nm = f.props["name:en"] || f.props.name; if (!nm || f.type !== 2) continue;
     for (const ring of f.rings) names.push({ n: nm, p: Float32Array.from(ring, (v) => v * mPerU) });
   }
-  for (const r of roads) if (!r.rail && !r.isPath && !r.tunnel && r.rank >= 2) for (const ring of r.f.rings) roadLines.push({ rank: r.rank, p: Float32Array.from(ring, (v) => v * mPerU) });
+  // roads for traffic (with width and one-way flag) and footpaths for pedestrians
+  const footLines = [];
+  for (const r of roads) if (!r.rail && !r.tunnel) for (const ring of r.f.rings) {
+    if (ring.length < 4) continue;
+    const pts = Float32Array.from(ring, (v) => v * mPerU);
+    if (!r.isPath && r.rank >= 2) roadLines.push({ rank: r.rank, w: r.st[0], one: +r.f.props.oneway || 0, br: r.bridge ? 1 : 0, p: pts });
+    else if (r.isPath && r.f.props.class === "path" && !r.bridge) footLines.push({ p: pts });
+  }
 
   // ---------- bridge decks ----------
   const bridges = [], dpos = [], dnor = [], dcol = [], didx = [];
@@ -214,7 +222,46 @@ function build(layers, dem, T, S, detail) {
 
   // ---------- buildings ----------
   const pos = [], nor = [], uv = [], col = [], idx = [], segs = [];
-  let nb = 0;
+  const tri3 = (a, b, c, k, h) => { // one flat-shaded triangle, wound to face along h (the side it's seen from), colour k
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    const flip = nx * h[0] + ny * h[1] + nz * h[2] < 0; if (flip) { nx = -nx; ny = -ny; nz = -nz; }
+    const v0 = pos.length / 3; pos.push(...a, ...b, ...c);
+    for (let t = 0; t < 3; t++) { nor.push(nx, ny, nz); uv.push(0.02, 0.02); col.push(k[0], k[1], k[2]); }
+    // three.js front faces are counter-clockwise seen from outside, i.e. (b - a) x (c - a) points out
+    if (flip) idx.push(v0, v0 + 2, v0 + 1); else idx.push(v0, v0 + 1, v0 + 2);
+  };
+  // fits the footprint's minimum-area rectangle; if it fills at least 85 % of it, builds a gable or hipped roof on top
+  function pitched(ring, m, y1, wc, seed) {
+    const n = ring.length / 2 - 1; if (n < 4 || n > 12) return false;
+    const xs = [], zs = []; for (let q = 0; q < n; q++) { xs.push(ring[q * 2] * m); zs.push(ring[q * 2 + 1] * m); }
+    let best = null;
+    for (let q = 0; q < n; q++) {
+      const dx = xs[(q + 1) % n] - xs[q], dz = zs[(q + 1) % n] - zs[q], l = Math.hypot(dx, dz); if (l < 0.5) continue;
+      const ux = dx / l, uz = dz / l; let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+      for (let k = 0; k < n; k++) { const a = xs[k] * ux + zs[k] * uz, b = -xs[k] * uz + zs[k] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+      const ar = (a1 - a0) * (b1 - b0); if (!best || ar < best.ar) best = { ar, ux, uz, a0, a1, b0, b1 };
+    }
+    if (!best) return false;
+    let fa = 0; for (let q = 0; q < n; q++) { const k = (q + 1) % n; fa += xs[q] * zs[k] - xs[k] * zs[q]; }
+    if (Math.abs(fa) / 2 < best.ar * 0.85) return false;
+    let { ux, uz, a0, a1, b0, b1 } = best;
+    if (a1 - a0 < b1 - b0) { [ux, uz] = [-uz, ux]; [a0, a1, b0, b1] = [b0, b1, -a1, -a0]; } // u along the long side
+    const o = 0.35, A0 = a0 - o, A1 = a1 + o, B0 = b0 - o, B1 = b1 + o, half = (B1 - B0) / 2, bm = (B0 + B1) / 2;
+    const rh = Math.min(5.5, half * (0.55 + seed * 0.35)), hip = (a1 - a0) < (b1 - b0) * 1.7 || seed > 0.72;
+    const ins = hip ? Math.min(half, (A1 - A0) / 2 - 0.5) : 0;
+    const P = (a, b, y) => [a * ux - b * uz, y, a * uz + b * ux]; // rect coords -> local metres
+    const ye = y1 - 0.15, yr = y1 + rh, rc = ROOFS_PITCHED[Math.floor(seed * 997) % ROOFS_PITCHED.length];
+    const e00 = P(A0, B0, ye), e10 = P(A1, B0, ye), e11 = P(A1, B1, ye), e01 = P(A0, B1, ye), r0 = P(A0 + ins, bm, yr), r1 = P(A1 - ins, bm, yr);
+    const UP = [0, 1, 0], DOWN = [0, -1, 0], out = (a, b) => [a * ux - b * uz, 0, a * uz + b * ux];
+    tri3(e00, e10, r1, rc, UP); tri3(e00, r1, r0, rc, UP); tri3(e11, e01, r0, rc, UP); tri3(e11, r0, r1, rc, UP); // the two long slopes
+    if (hip) { tri3(e10, e11, r1, rc, UP); tri3(e01, e00, r0, rc, UP); } // hipped ends
+    else { const g0 = P(a0, b0, y1), g1 = P(a0, b1, y1), g2 = P(a1, b1, y1), g3 = P(a1, b0, y1); tri3(g0, g1, P(a0, bm, yr - 0.1), wc, out(-1, 0)); tri3(g3, g2, P(a1, bm, yr - 0.1), wc, out(1, 0)); } // gable walls
+    // the underside of the eaves, seen from the street
+    tri3(e00, e10, e11, rc, DOWN); tri3(e00, e11, e01, rc, DOWN);
+    return true;
+  }
+  let nb = 0, npitch = 0;
   if (layers.building) for (let i = 0; i < layers.building.feats.length; i++) {
     const f = layers.building.read(i); if (f.type !== 3 || f.props.hide_3d) continue;
     const top = +f.props.render_height || 6, bottom = +f.props.render_min_height || 0;
@@ -245,7 +292,9 @@ function build(layers, dem, T, S, detail) {
           segs.push(ax, az, bx, bz, y1);
         }
       }
-      // roof: earcut over the footprint with its holes
+      // roof: houses and small blocks with a near-rectangular footprint get a pitched (gable or hipped) roof;
+      // everything else gets a flat roof from earcut over the footprint with its holes
+      if (poly.length === 1 && top <= 22 && !bottom && area < 600 && pitched(outer, mPerU, y1, wc, seed)) { nb++; npitch++; continue; }
       const flat = [], holes = []; for (const ring of poly) { if (flat.length) holes.push(flat.length / 2); for (let q = 0; q < ring.length - 2; q++) flat.push(ring[q] * mPerU); }
       const tri = earcut(flat, holes.length ? holes : null, 2), v0 = pos.length / 3;
       for (let q = 0; q < flat.length; q += 2) { pos.push(flat[q], y1, flat[q + 1]); nor.push(0, 1, 0); uv.push(0.02, 0.02); col.push(rc[0], rc[1], rc[2]); }
@@ -291,8 +340,8 @@ function build(layers, dem, T, S, detail) {
   const bmp = cv.transferToImageBitmap();
   const out = {
     T, N, heights: H, ground: { pos: gpos, uv: guv, idx: new Uint32Array(gidx) }, texture: bmp,
-    buildings: { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), col: new Float32Array(col), idx: new Uint32Array(idx), count: nb },
-    walls: new Float32Array(segs), trees: new Float32Array(trees), names, roadLines, bridges,
+    buildings: { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), col: new Float32Array(col), idx: new Uint32Array(idx), count: nb, pitched: npitch },
+    walls: new Float32Array(segs), trees: new Float32Array(trees), names, roadLines, footLines, bridges,
     decks: { pos: new Float32Array(dpos), nor: new Float32Array(dnor), col: new Float32Array(dcol), idx: new Uint32Array(didx) },
   };
   out.transfer = [H.buffer, gpos.buffer, guv.buffer, out.ground.idx.buffer, bmp, out.buildings.pos.buffer, out.buildings.nor.buffer, out.buildings.uv.buffer, out.buildings.col.buffer, out.buildings.idx.buffer, out.walls.buffer, out.trees.buffer, out.decks.pos.buffer, out.decks.nor.buffer, out.decks.col.buffer, out.decks.idx.buffer];

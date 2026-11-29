@@ -9,6 +9,9 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { buildCar, CAR_TYPES } from "./car_model.js";
 import { createOsmWorld } from "./osm_world.js";
+import { createTraffic } from "./traffic.js";
+import { createPeds } from "./peds.js";
+import { createLandmarks } from "./landmarks.js";
 
 const D2R = Math.PI / 180;
 const KEY_STORE = "nb_gmaps_key", PREF_STORE = "nb_earth_prefs";
@@ -21,7 +24,7 @@ const store = {
 
 // ---------- places: every UK city (Natural Earth list shipped with the game) plus famous landmarks ----------
 const LANDMARKS = [
-  ["Big Ben & Westminster", 51.5007, -0.1246, 200], ["Tower Bridge", 51.5055, -0.0754, 0], ["Buckingham Palace", 51.5014, -0.1419, 90],
+  ["Big Ben & Westminster", 51.5007, -0.1246, 200], ["London Eye", 51.5026, -0.1185, 0], ["Tower Bridge", 51.5055, -0.0754, 0], ["Buckingham Palace", 51.5014, -0.1419, 90],
   ["Piccadilly Circus", 51.5101, -0.1342, 0], ["Wembley Stadium", 51.556, -0.2796, 0], ["Windsor Castle", 51.4839, -0.6044, 0],
   ["Stonehenge", 51.1789, -1.8262, 0], ["White Cliffs of Dover", 51.134, 1.358, 0], ["Brighton Palace Pier", 50.8169, -0.1367, 0],
   ["Oxford, Radcliffe Camera", 51.7534, -1.254, 0], ["Cambridge, King's College", 52.2043, 0.1149, 0], ["Bath, Royal Crescent", 51.3871, -2.3676, 0],
@@ -81,8 +84,11 @@ function makeCar() {
 }
 makeCar();
 
-// ---------- the world ----------
+// ---------- the world, and what lives in it ----------
 let world = null;
+const traffic = createTraffic({ scene, isTouch }), peds = createPeds({ scene, isTouch }), landmarks = createLandmarks({ scene });
+// walls of buildings and landmarks (traffic and people are handled separately, they move)
+const rayAll = (o, d, far) => { const a = world.ray(o, d, far), b = landmarks.ray(o, d, far); return a === null ? b : b === null ? a : Math.min(a, b); };
 function useOsm() {
   if (world && world.dispose) world.dispose();
   world = createOsmWorld({ scene, renderer, isTouch });
@@ -115,6 +121,7 @@ function goTo(place, quiet) {
   world.setOrigin(place.lat, place.lon);
   P.mode = "drop"; P.pos.set(0, 400, 0); P.v = 0; P.vy = 0; P.dropT = 0; P.dropHdg = place.hdg || 0; P.onRoad = true;
   camera.position.set(0, 600, 500); camera.lookAt(0, 0, 0); camLook.set(0, 0, 0);
+  traffic.clear(); peds.clear(); landmarks.reset();
   prefs.place = place.name; savePrefs();
   $("placeName").textContent = place.name; if (!quiet) toast("Travelling to " + place.name + "…");
   $("loading").hidden = false;
@@ -209,13 +216,22 @@ function stepDrive(dt, inp) {
   const dir = Math.sign(P.v) || 1, step = Math.abs(P.v) * dt;
   if (step > 0.001) {
     tv.copy(P.pos).y += 0.7;
-    const hit = world.ray(tv, tw.copy(f).multiplyScalar(dir), car.length / 2 + 0.3 + step);
+    const hit = rayAll(tv, tw.copy(f).multiplyScalar(dir), car.length / 2 + 0.3 + step);
     if (hit !== null) {
       const imp = Math.abs(P.v);
       P.v = -dir * Math.min(imp * 0.25, 4);
       if (imp > 8) { P.crashT = 0.35; audio.crash(Math.min(1, imp / 40)); }
     } else P.pos.addScaledVector(f, P.v * dt);
   }
+  // other cars: push apart and both stop; people: knocked over (the car loses a little speed)
+  const tc = traffic.hit(P.pos, car.length * 0.42);
+  if (tc) {
+    // pushed out of the other car, but never through a wall
+    tv.copy(P.pos).y += 0.7; const wall = rayAll(tv, tw.set(tc.nx, 0, tc.nz), tc.push + 0.6 + car.width / 2), push = wall === null ? tc.push : Math.max(0, Math.min(tc.push, wall - 0.6 - car.width / 2));
+    P.pos.x += tc.nx * push; P.pos.z += tc.nz * push;
+    const imp = Math.abs(P.v); P.v *= -0.3; if (imp > 5) { P.crashT = 0.3; audio.crash(Math.min(1, imp / 35)); }
+  }
+  if (peds.hit(P.pos, car.length * 0.45, Math.abs(P.v))) { P.v *= 0.8; audio.crash(0.25); }
   // ground under the nose, tail and both sides
   const hl = car.length * 0.38, hw = car.width * 0.4, top = P.pos.y + 0.9;
   side.set(f.z, 0, -f.x);
@@ -265,7 +281,7 @@ function updateCamera(dt) {
   // keep the camera out of walls: pull it in along the line from the car
   const eye = tw.copy(P.pos); eye.y += 1.4;
   const toCam = camera.position.clone().sub(eye), dist = toCam.length();
-  if (!fly && dist > 0.5 && frameNo % 3 === 1) { const h = world.ray(eye, toCam.normalize(), dist); if (h !== null) camera.position.copy(eye).addScaledVector(toCam, Math.max(0.6, h - 0.4)); }
+  if (!fly && dist > 0.5 && frameNo % 3 === 1) { const h = rayAll(eye, toCam.normalize(), dist); if (h !== null) camera.position.copy(eye).addScaledVector(toCam, Math.max(0.6, h - 0.4)); }
   const gC = !fly ? world.ground(camera.position.x, camera.position.z, camera.position.y + 2, 50) : null;
   if (gC !== null && camera.position.y < gC + 0.8) camera.position.y = gC + 0.8;
   camLook.lerp(tv.copy(P.pos).addScaledVector(f, 3).add(new THREE.Vector3(0, 1.1, 0)), Math.min(1, dt * 10));
@@ -374,8 +390,8 @@ $("keyGo").onclick = async () => {
 };
 
 // ---------- main loop ----------
-let last = performance.now(), hudT = 0, fpsN = 0, fpsT = 0;
-window.__earth = { P, camera, get world() { return world; }, goTo, stats: { fps: 0, frames: 0 } };
+let last = performance.now(), fpsLast = last, hudT = 0, fpsN = 0, fpsT = 0;
+window.__earth = { P, camera, get world() { return world; }, goTo, traffic, peds, landmarks, stats: { fps: 0, frames: 0 } };
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000); // up to 0.1 s, so a slow frame doesn't slow the car down
@@ -394,10 +410,12 @@ function frame(now) {
   if (camera.far !== far) { camera.far = far; camera.near = near; camera.updateProjectionMatrix(); sky.scale.setScalar(far * 1.05); }
   if (osm) { if (!scene.fog) scene.fog = new THREE.Fog(FOG, 1, 2); scene.fog.near = flying ? 2500 : 500; scene.fog.far = flying ? 8500 : 2900; } else scene.fog = null;
   if (world) world.update(P.pos, P.mode === "fly");
+  if (world && P.mode !== "drop") { traffic.update(dt, world, P.pos); peds.update(dt, world, P.pos); }
+  if (world) landmarks.update(dt, world, P.pos);
   renderer.render(scene, camera);
   if ((hudT -= dt) <= 0) { hudT = 0.15; if (world) hud(); }
   if (toastT > 0 && (toastT -= dt) <= 0) $("toast").classList.remove("show");
-  fpsN++; fpsT += dt; if (fpsT > 1) {
+  fpsN++; fpsT += Math.min(1, (now - fpsLast) / 1000); fpsLast = now; if (fpsT > 1) { // real elapsed time, not the capped dt
     const fps = (window.__earth.stats.fps = fpsN / fpsT); fpsN = 0; fpsT = 0;
     // dynamic resolution: trade sharpness for a smooth frame rate
     const pr = fps < 38 ? Math.max(0.6, pixelRatio - 0.15) : fps > 55 ? Math.min(PR_MAX, pixelRatio + 0.1) : pixelRatio;

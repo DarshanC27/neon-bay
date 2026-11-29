@@ -64,6 +64,7 @@ export function createOsmWorld({ scene, renderer, isTouch }) {
   }
 
   function disposeTile(t) {
+    t.dead = true;
     if (!t.group) return;
     scene.remove(t.group);
     t.group.traverse((o) => { if (o.geometry && o.geometry !== trunkGeo && o.geometry !== crownGeo) o.geometry.dispose(); if (o.material && o.material.map && o.material !== bldMat) { o.material.map.dispose(); o.material.dispose(); } });
@@ -121,7 +122,7 @@ export function createOsmWorld({ scene, renderer, isTouch }) {
       const x0 = Math.floor(Math.min(W[i], W[i + 2]) / CELL), x1 = Math.floor(Math.max(W[i], W[i + 2]) / CELL), z0 = Math.floor(Math.min(W[i + 1], W[i + 3]) / CELL), z1 = Math.floor(Math.max(W[i + 1], W[i + 3]) / CELL);
       for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) { const key = cx * 4096 + cz; let a = grid.get(key); if (!a) grid.set(key, (a = [])); a.push(i); }
     }
-    Object.assign(t, { group, tex: r.texture, T: r.T, N: r.N, H: r.heights, walls: W, grid, names: r.names, roadLines: r.roadLines, bridges: r.bridges, ready: true, buildings: r.buildings.count });
+    Object.assign(t, { group, tex: r.texture, T: r.T, N: r.N, H: r.heights, walls: W, grid, names: r.names, roadLines: r.roadLines, footLines: r.footLines, bridges: r.bridges, ready: true, buildings: r.buildings.count, pitched: r.buildings.pitched });
     scene.add(group);
   }
 
@@ -200,13 +201,17 @@ export function createOsmWorld({ scene, renderer, isTouch }) {
     } }
     return best;
   }
+  // lat/lon -> local metres (inverse of toLatLon)
+  function fromLatLon(lat, lon, out = new THREE.Vector3()) { return out.set((lonToU(lon) - ou) * scale, 0, (latToV(lat) - ov) * scale); }
+  // road graph access for traffic and pedestrians: ready tiles near a point, and the tile under a point
+  function tilesNear(x, z, R) { const out = []; for (const t of tiles.values()) if (t.ready && !t.dead) { const gx = t.group.position.x, gz = t.group.position.z; if (x > gx - R && x < gx + t.T + R && z > gz - R && z < gz + t.T + R) out.push(t); } return out; }
   function centreReady(pos) { const t = tileFor(pos.x, pos.z); return !!t; }
   function busy() { let n = 0; for (const t of tiles.values()) if (!t.ready && !t.failed) n++; return n; }
   function failed() { for (const t of tiles.values()) if (t.failed) return t.error; return null; }
-  function stats() { let b = 0, n = 0; for (const t of tiles.values()) if (t.ready) { n++; b += t.buildings; } return { tiles: n, buildings: b }; }
+  function stats() { let b = 0, n = 0, pr = 0; for (const t of tiles.values()) if (t.ready) { n++; b += t.buildings; pr += t.pitched; } return { tiles: n, buildings: b, pitched: pr }; }
   return {
     kind: "osm", axes: { east: new THREE.Vector3(1, 0, 0), north: new THREE.Vector3(0, 0, -1) },
-    setOrigin, recenter, update, ground, ray, toLatLon, streetAt, nearestRoad, centreReady, busy, failed, stats,
+    setOrigin, recenter, update, ground, ray, toLatLon, fromLatLon, tilesNear, tileAt: tileFor, streetAt, nearestRoad, centreReady, busy, failed, stats,
     attribution: () => "© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles · terrain: AWS Terrain Tiles",
     recenterAt: 1200,
     dispose() { for (const t of tiles.values()) disposeTile(t); tiles.clear(); gen++; for (const w of workers) w.terminate(); },
