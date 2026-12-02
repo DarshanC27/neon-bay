@@ -1,5 +1,6 @@
 """Realistic people: the rigged cast loads over HTTP, nearby people get real bodies, clips and retargeted poses run
 without errors, and the frame rate holds. Serves the game itself on a free port for the length of the test."""
+import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib, threading, functools, sys
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.sync_api import sync_playwright
@@ -48,10 +49,11 @@ try:
         js("(() => { const p = G.peds.find(p => p.keepTest); p.state = 'down'; p.timer = 99; })()"); time.sleep(1)
         check("retargeted poses run (knocked down)", not errs, errs[:2])
         js("G.debug.setTime(22)"); time.sleep(3)
-        check("frame rate holds with real people", js("G.fps") >= 30, js("G.fps"))
+        check("frame rate holds with real people", js("G.fps") >= 30 * FPSK, js("G.fps"))
         check("no runtime error", js("G.lastError") is None, js("G.lastError ? String(G.lastError) : ''"))
         b.close()
 finally:
     srv.shutdown()
 print("ERRORS:", errs or "none")
 print(f"{sum(results.values())}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results.values()) else 1)

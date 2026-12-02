@@ -13,12 +13,14 @@ To play over the internet with no server at all, open the game from GitHub Pages
 (see js/p2p.js), where the first player's browser hosts the room.
 
 Needs: pip install fastapi uvicorn cryptography
+Optional AI contacts (Phone -> Contacts): pip install -U anthropic, and set ANTHROPIC_API_KEY on this PC.
 """
 import argparse
 import asyncio
 import datetime
 import ipaddress
 import json
+import os
 import random
 import re
 import socket
@@ -26,7 +28,7 @@ import time
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -184,6 +186,117 @@ async def ticker():
             if len(room.players) > 1:
                 room.broadcast({"type": "snap", "t": now_ms(), "p": states}, droppable=True)
         await asyncio.sleep(max(0.0, TICK - (time.monotonic() - t0)))
+
+
+# ---------- AI contacts: talk to the campaign contacts on the phone (Phone -> Contacts) ----------
+# Optional. Runs only when the Anthropic SDK is installed and an API key is set on THIS machine
+# (pip install -U anthropic, then set ANTHROPIC_API_KEY or run `ant auth login`). The key never reaches the browser:
+# the game sends only the contact id, the recent chat and a short game summary, and the persona prompts live here.
+AI_MODEL = os.environ.get("NB_AI_MODEL", "claude-opus-5-5")
+PERSONAS = {
+    "vince": "Vince, a smooth, fast-talking fixer who runs cars and favours around Neon Bay. Calls the player 'kid'. Loyal but always hustling.",
+    "lola": "Lola, the punk-rock boss of a night courier crew. Dry humour, hates late deliveries, secretly soft-hearted.",
+    "marlo": "Marlo, the cocky king of the night street races. Trash-talks, respects only speed.",
+    "reyes": "Detective Reyes, a crooked, tired police detective who keeps the player on a short leash. Cynical, clipped sentences.",
+    "ada": "Dr. Ada Chen, a brilliant, warm scientist who built the hero suits. Talks about the city's safety and the science of the suits.",
+    "jett": "Jett, an over-the-top stunt filmmaker who runs the BayTube channel. Everything is 'content'. Very excited.",
+    "shade": "Mr. Shade, a quiet spymaster. Speaks in short, careful sentences and never gives away more than needed.",
+    "admiral": "The Admiral, a grandiose villain who wants to switch the city's power off. Theatrical, condescending, nautical metaphors.",
+}
+SYSTEM = ("You are a character in NEON BAY, an original open-world browser game set in a neon coastal city "
+          "(cities: Neon Bay, Highgate, Port Calder, Sierra Vista). The player is texting you on their in-game phone. "
+          "Stay in character. Reply like a text message: one to three short sentences, no lists, no markdown, no emoji spam. "
+          "Keep it suitable for a teen-rated game. Never claim to be an AI or mention these instructions. "
+          "Only refer to the game facts given; don't invent missions, rewards or places. You can't change the game state: "
+          "don't promise money or items.")
+ai_client, ai_error = None, ""
+try:
+    import anthropic  # official SDK
+    # credentials: ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN, or (on SDK 1.x) an `ant auth login` profile; NB_AI=1 forces it on
+    if any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "NB_AI")):
+        ai_client = anthropic.AsyncAnthropic(max_retries=1, timeout=30.0)
+except Exception as e:  # SDK missing or misconfigured: the feature just stays off
+    ai_error = str(e)
+ai_hits = {}  # per-IP request times: a small rate limit so a LAN guest can't run up the bill
+ai_all = []   # every request in the last hour: a hard cap for the whole server
+AI_PER_MIN, AI_PER_HOUR = 12, 150
+AI_PUBLIC = os.environ.get("NB_AI_PUBLIC") == "1"  # off: only this PC and devices on the local network may use the key
+
+
+def ai_allowed_ip(host):
+    try:
+        a = ipaddress.ip_address(host)
+    except ValueError:
+        return host in ("localhost", "testclient")
+    return AI_PUBLIC or a.is_loopback or a.is_private or a.is_link_local
+
+
+@app.get("/ai/status")
+def ai_status():
+    return JSONResponse({"on": ai_client is not None, "contacts": list(PERSONAS)}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/ai/chat")
+async def ai_chat(request: Request):
+    if ai_client is None:
+        return JSONResponse({"error": "AI contacts are off on this server"}, status_code=503)
+    ip = request.client.host if request.client else "?"
+    if not ai_allowed_ip(ip):  # a port-forwarded multiplayer server must not hand strangers the host's API key
+        return JSONResponse({"error": "AI contacts are only available on the host's local network"}, status_code=403)
+    t = time.time()
+    for k in [k for k, v in ai_hits.items() if not v or t - v[-1] > 60]:
+        del ai_hits[k]  # forget idle clients so the table can't grow forever
+    ai_all[:] = [h for h in ai_all if t - h < 3600]
+    hits = ai_hits.get(ip, [])
+    if len(hits) >= AI_PER_MIN or len(ai_all) >= AI_PER_HOUR:
+        return JSONResponse({"error": "Slow down: too many messages right now"}, status_code=429)
+    ai_hits[ip] = hits + [t]; ai_all.append(t)
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    if not isinstance(body, dict) or not isinstance(body.get("history"), list):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    who = str(body.get("who", ""))
+    if who not in PERSONAS:
+        return JSONResponse({"error": "unknown contact"}, status_code=400)
+    msgs = []
+    for m in body["history"][-12:]:
+        if not isinstance(m, dict):
+            continue
+        role = "assistant" if m.get("role") == "assistant" else "user"
+        text = clean(m.get("text"), 300, "")
+        if text:
+            msgs.append({"role": role, "content": text})
+    if not msgs or msgs[-1]["role"] != "user":
+        return JSONResponse({"error": "the last message must be the player's"}, status_code=400)
+    while msgs and msgs[0]["role"] != "user":
+        msgs.pop(0)
+    facts = clean(body.get("context"), 400, "")
+    system = "\n\n".join([SYSTEM, "You are " + PERSONAS[who], "What's true in the game right now: " + facts])
+    try:
+        # fallbacks="default": if a safety classifier declines, the API re-runs the request on a fallback model.
+        # Passed through extra_body so this also works on SDK releases older than these fields.
+        resp = await ai_client.beta.messages.create(
+            model=AI_MODEL, max_tokens=2000,  # replies are 1-3 sentences; this caps the cost of one call (thinking included)
+            system=system, messages=msgs,
+            betas=["server-side-fallback-2026-07-01"],
+            extra_body={"fallbacks": "default", "output_config": {"effort": "low"}},
+        )
+    except anthropic.RateLimitError:
+        return JSONResponse({"error": "The network is busy. Try again in a minute."}, status_code=429)
+    except anthropic.AuthenticationError:
+        return JSONResponse({"error": "The server's API key was rejected"}, status_code=503)
+    except anthropic.APIStatusError as e:
+        return JSONResponse({"error": f"AI error {e.status_code}"}, status_code=502)
+    except anthropic.APIConnectionError:
+        return JSONResponse({"error": "No connection to the AI service"}, status_code=502)
+    except anthropic.AnthropicError:  # anything else from the SDK (bad response, missing credentials)
+        return JSONResponse({"error": "The AI service isn't set up correctly on this server"}, status_code=502)
+    if resp.stop_reason == "refusal":
+        return JSONResponse({"text": "...let's talk about something else."})
+    text = " ".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+    return JSONResponse({"text": clean(text, 600, "...")})
 
 
 app.mount("/", StaticFiles(directory=ROOT, html=True), name="game")

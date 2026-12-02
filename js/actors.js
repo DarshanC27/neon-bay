@@ -219,7 +219,9 @@
     const ai = car.ai, c = car.ctrl;
     if (car.wrecked) return;
     if (ai.rev > 0) { ai.rev -= dt; c.t = -1; c.s = ai.revSteer; c.hb = false; return; }
-    const tgt = P.car || P, tvx = P.car ? P.car.vx : P.vx, tvy = P.car ? P.car.vy : P.vy;
+    // out of sight, cruisers head for where you were last seen and search around it (js/police.js)
+    const sp = G.police && G.police.searchPoint(car);
+    const tgt = sp || P.car || P, tvx = sp ? 0 : P.car ? P.car.vx : P.vx, tvy = sp ? 0 : P.car ? P.car.vy : P.vy;
     let ax = tgt.x + tvx * 0.45, ay = tgt.y + tvy * 0.45;
     const d = dist(car.x, car.y, tgt.x, tgt.y);
     if (d > 520) {
@@ -281,7 +283,7 @@
     if (WANT.stars === 0) { WANT.bust = 0; return; }
     const heliSee = G.heli && dist(G.heli.x, G.heli.y, tgt.x, tgt.y) < 420;
     WANT.seen = near < 620 || heliSee;
-    if (!WANT.seen) { WANT.cool += dt * (G.property ? G.property.copMul() : 1); if (WANT.cool > 7 + WANT.stars * 2.2) { WANT.stars--; WANT.cool = 0; if (WANT.stars === 0) { G.clearWanted(); G.ui.toast("You lost the cops", "#19f5a0"); G.events.push({ type: "evaded" }); } } }
+    if (!WANT.seen) { WANT.cool += dt * (G.property ? G.property.copMul() : 1); if (WANT.cool > 7 + WANT.stars * 2.2) { WANT.stars--; WANT.cool = 0; if (WANT.stars === 0) { WANT.evadedAt = G.time; G.clearWanted(); G.ui.toast("You lost the cops", "#19f5a0"); G.events.push({ type: "evaded" }); } } }
     else WANT.cool = 0;
     const slow = P.car ? P.car.speed < 40 : true;
     if (near < (P.car ? 78 : 66) && slow) { WANT.bust += dt; if (WANT.bust > 2.2) G.busted(); }

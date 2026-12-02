@@ -1,4 +1,5 @@
 """Finale & meta systems: chapter cut-scene, full ending + credits, skip, achievements, Progress phone app, save/load of achievements."""
+import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -43,7 +44,7 @@ with sync_playwright() as p:
     for k, w in enumerate([3, 7, 8, 9]):
         time.sleep(w); pg.screenshot(path=str(OUT / f"5{3 + k}_finale_{k + 1}.png"))
     check("credits roll", "NEON BAY" in pg.inner_text("#cine") and "Missions completed" in pg.inner_text("#cine"))
-    fps = js("G.fps"); check("finale fps", fps >= 20, f"fps={fps}")
+    fps = js("G.fps"); check("finale fps", fps >= 20 * FPSK, f"fps={fps}")
     time.sleep(13)
     check("finale ends to free roam", js("G.state.mode") == "play" and js("G.state.endingSeen") is True)
     pg.screenshot(path=str(OUT / "57_after_ending.png"))
@@ -60,3 +61,4 @@ with sync_playwright() as p:
     b.close()
 print("ERRORS:", errs or "none")
 print(f"{sum(results)}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results) else 1)

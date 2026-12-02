@@ -156,6 +156,7 @@
     out.push(...G.campaign.available());
     if (G.jobs) out.push(...G.jobs.available());
     if (G.ems) out.push(...G.ems.available());
+    if (G.director) out.push(...G.director.available());
     if (G.state.story < STORY.length) out.push({ x: poi("velvet").x, y: poi("velvet").y, color: "#ffd60a", r: 46, icon: "★", label: `E: Story: ${STORY[G.state.story].name}`, act: startStory });
     out.push({ x: poi("depot").x, y: poi("depot").y, color: "#ffa028", r: 46, icon: "📦", label: "E: Start a courier job", act: startDelivery });
     W.raceRoutes.forEach((r, i) => out.push({ x: r.start.x, y: r.start.y, color: r.color, r: 56, icon: "🏁", label: `E: Street race: ${r.name} (${fmtMoney(r.reward)})`, act: () => startRace(i) }));

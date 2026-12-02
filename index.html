@@ -18,6 +18,9 @@
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; background:#05060b; overflow:hidden; font-family:"Bahnschrift","Segoe UI",system-ui,sans-serif; color:#fff; user-select:none; }
   canvas#game { position:fixed; inset:0; display:block; }
+  html:not(.touch) #hud { zoom:var(--hudz,1); }
+  html.calm #timer.urgent, html.calm #stars span.on { animation:none !important; }
+  @media (prefers-reduced-motion: reduce) { #timer.urgent { animation:none; } }
   .hud { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity .6s; }
   .hud.on { opacity:1; }
   .shadow { text-shadow:0 2px 0 #000, 0 0 12px rgba(0,0,0,.8); }
@@ -25,7 +28,7 @@
   .tr { position:absolute; top:18px; right:24px; text-align:right; }
   .row1 { display:flex; gap:14px; justify-content:flex-end; align-items:center; font-size:20px; }
   #clock { font-variant-numeric:tabular-nums; letter-spacing:1px; }
-  #money { font-size:40px; font-weight:800; color:#7dffa8; letter-spacing:1px; font-variant-numeric:tabular-nums; -webkit-text-stroke:1px #0b3d1f; }
+  #money { font-size:40px; font-weight:800; color:var(--money,#7dffa8); letter-spacing:1px; font-variant-numeric:tabular-nums; -webkit-text-stroke:1px #0b3d1f; }
   #stars { font-size:30px; letter-spacing:4px; }
   #stars span { color:rgba(255,255,255,.18); -webkit-text-stroke:1px rgba(0,0,0,.6); }
   #stars span.on { color:#ffd60a; text-shadow:0 0 12px #ffd60a; }
@@ -88,7 +91,8 @@
   .pscreen { height:100%; border-radius:30px; background:linear-gradient(160deg,#2a1450,#0b1d3a 60%,#05060b); padding:24px 18px; overflow:hidden; }
   .pbar { display:flex; justify-content:space-between; font-size:13px; color:#cfd3e6; margin-bottom:18px; }
   .ptitle { font-size:26px; font-weight:800; letter-spacing:2px; margin-bottom:18px; background:linear-gradient(90deg,var(--pink),var(--cyan)); -webkit-background-clip:text; background-clip:text; color:transparent; }
-  #phoneApps { display:grid; grid-template-columns:repeat(3,1fr); gap:18px 10px; }
+  #phoneApps { display:grid; grid-template-columns:repeat(3,1fr); gap:12px 10px; max-height:432px; overflow-y:auto; scrollbar-width:none; padding-bottom:6px; }
+  #phoneApps::-webkit-scrollbar { display:none; }
   .app { text-align:center; font-size:12.5px; cursor:pointer; padding:6px 0; border-radius:14px; }
   .app .ai { font-size:30px; width:62px; height:62px; margin:0 auto 6px; border-radius:18px; display:grid; place-items:center; background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.12); }
   .app.sel .ai, .app:hover .ai { background:rgba(199,125,255,.3); border-color:var(--violet); box-shadow:0 0 18px rgba(199,125,255,.5); }
@@ -174,7 +178,7 @@
   <div id="banner"></div>
   <div id="bigcount"></div>
   <div id="fps"></div>
-  <div id="mousehint" style="position:absolute;right:24px;top:170px;font-size:12px;color:#cfd3e6;background:rgba(5,6,14,.6);padding:4px 10px;border-radius:8px">🖱 Click the game to control the camera with your mouse · Esc frees the cursor</div>
+  <div id="mousehint" style="position:absolute;left:50%;transform:translateX(-50%);bottom:150px;font-size:12px;color:#cfd3e6;background:rgba(5,6,14,.6);padding:4px 10px;border-radius:8px;transition:opacity .6s">🖱 Click the game to control the camera with your mouse · Esc frees the cursor</div>
 </div>
 
 <div id="dialog"><div class="dlgin"><div id="dlgFace">🙂</div><div><div id="dlgWho"></div><div id="dlgText"></div><div class="dlghint">E / SPACE / CLICK to continue</div></div></div></div>
@@ -242,6 +246,7 @@
 <script src="js/world.js"></script>
 <script src="js/vehicles.js"></script>
 <script src="js/actors.js"></script>
+<script src="js/police.js"></script>
 <script src="js/humanoid.js"></script>
 <script src="lib/GLTFLoader.js"></script>
 <script src="lib/SkeletonUtils.js"></script>
@@ -252,6 +257,7 @@
 <script src="js/jobs.js"></script>
 <script src="js/emergency.js"></script>
 <script src="js/campaign.js"></script>
+<script src="js/director.js"></script>
 <script src="js/finale.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/render.js"></script>
@@ -261,6 +267,7 @@
 <script src="js/ui.js"></script>
 <script src="js/p2p.js"></script>
 <script src="js/net.js"></script>
+<script src="js/contacts.js"></script>
 <script src="js/main.js"></script>
 <script>if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});</script>
 <script>G.boot(); setInterval(() => { const f = document.getElementById("fps"); if (f) f.textContent = G.fps + " fps"; }, 1000);</script>

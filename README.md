@@ -217,19 +217,40 @@ There are 14 properties around the city (5 homes and 9 businesses). Each one has
 - New keys: **X** Crimson suit · **V** agent select · **1–4** abilities · **B** Empire · **O** photo mode · **Z** cancel job (moved from X)
 - `python tests/features_test.py`: 26/26 checks
 
-## Tests
-- `python tests/campaign_test.py`: builds all 100 missions and autoplays every one in Chrome (last run: **100/100 passed, 0 JS errors**)
-- `python tests/visual_test.py`: screenshots of the spectacle and mission UI in `screenshots/`
-
 ## Controls
 `WASD` drive/walk · `Shift` nitro/run · `Space` handbrake · `F` enter/exit/carjack · `E` interact · `H` horn ·
-`Q` radio · `M` map · `P` phone · `R` flip around · `X` cancel job · mouse wheel zoom · `Esc` pause
+`Q` radio · `M` map · `P` phone · `R` flip around · `Z` cancel job · mouse wheel zoom · `Esc` pause
 
 On foot: `Space` jump (hold in air = swing as Spindle, hold on ground = charge as Nova) · `LMB`/`J` punch · `RMB`/`K` special ·
 `C` change suit · click the game to look around with the mouse (or drag with the right button)
 
+## 🚔 Smarter police, witnesses and a living city director
+- **Witnesses:** carjacking, assault or hitting someone only brings the cops if someone saw it. A bystander pulls out their phone and calls it in after a few seconds. Get far enough away first and the report goes nowhere. A cop in sight reports it at once.
+- **Last known position:** once the cops lose sight of you they drive to where you were last seen and search the blocks around it, instead of always knowing where you are.
+- **Roadblocks (3+ stars)** park two cruisers across the road ahead of you. **Spike strips (4+ stars)** in front of them shred your tyres and cap your speed until the car is repaired.
+- **Director AI:** after a quiet spell in free roam it starts a street event near you: a mugging to stop (+$500), someone who collapsed and needs first aid, or a crash that brings out the fire, ambulance and tow crews. Events end cleanly when a mission starts. Phone → Settings → *Random street events* turns them off.
+- **Bay News:** headlines that react to what you do (crimes, escapes, arrests, good deeds, storms, fireworks) slide in at the top of the screen. Phone → News keeps the last 12.
+
+## 💬 Text the contacts (Claude)
+Phone → **Contacts** lets you text Vince, Lola, Marlo, Det. Reyes, Dr. Ada Chen, Jett, Mr. Shade and the Admiral. They reply in character and know where you are, your cash, your wanted level and how far through the campaign you are. Each contact unlocks when their chapter comes up.
+- The replies are written by Claude (`claude-opus-5-5` at low effort, with the API's refusal fallback on) through the game's own server, so the API key never reaches a browser. The character prompts live in `mp_server.py`.
+- Turn it on: `pip install -U anthropic`, set `ANTHROPIC_API_KEY` on the PC that runs the server, then `python mp_server.py`. `NB_AI_MODEL` picks another model.
+- Limits that protect the key: only this PC and devices on the local network can use it (set `NB_AI_PUBLIC=1` to allow internet players on a port-forwarded server), 12 messages a minute per device, 150 an hour for the whole server, and short replies.
+- On GitHub Pages there's no server, so the app explains how to switch it on.
+
+## ♿ Accessibility and a cleaner HUD
+- **Phone → Settings:** reduce flashing (lightning, fireworks and camera shake), colour-blind HUD palettes (red-green and blue-yellow), HUD text size (90–130%), minimap icons (nearby / all / mission only) and graphics presets (Low / Medium / High / Ultra).
+- **The minimap stays readable:** the mission target, your waypoint and the next campaign mission stick to the rim when they're far away. Shops and job markers show only when they're actually on the map, and overlapping icons are skipped.
+- The objective arrow follows an oval around the screen so it never parks on the money, stars, minimap or speedo. The mouse hint fades after 12 seconds.
+- Building facades have relief (normal maps): recessed windows, brick mortar, siding boards and corrugated metal catch the sun. This is on desktop only.
+
 ## Tests
-`python tests/play_test.py`, `python tests/systems_test.py` and `python tests/heroes_test.py` play the game in real Chrome (Playwright) and save screenshots to `screenshots/`.
+Every suite plays the game in real Chrome (Playwright, `channel="chrome"`), prints PASS / FAIL per check and exits non-zero when one fails.
+- `tests/systems_test.py`, `features_test.py`, `heroes_test.py`, `mobile_test.py`, `finale_test.py`, `anim_test.py`, `play_test.py`, `emergency_test.py` and `people_test.py` cover the game systems.
+- `python tests/campaign_test.py` builds all 100 missions and autoplays every one.
+- `python tests/ai_contacts_test.py` checks the AI contacts endpoint against a stub client, with no network and no API key.
+- `python tests/perf_test.py` checks the **frame-rate budget**. It plays fixed scenes (on foot and driving; day, night and night rain) over http so the real people load, then compares fps with `tests/perf_baseline.json`. It fails on a drop of more than 15%. `--update` saves a new baseline.
+- **CI:** `.github/workflows/tests.yml` runs on every push and pull request: a syntax check of every script, a check that `sw.js` lists every game script, then five browser suites in headless Chrome. GitHub's runners have no GPU, so frame-rate floors are scaled down there (`NB_FPS_SCALE`).
 
 ## 📱 iPhone / iPad (mobile version)
 

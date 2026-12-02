@@ -1,0 +1,58 @@
+# Runs on every push and pull request: a syntax check of every script, then the browser test suites in headless Chrome.
+# GitHub's runners have no GPU (WebGL runs in software), so NB_FPS_SCALE lowers the frame-rate floors; the real frame-rate
+# budget is checked locally with tests/perf_test.py.
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PYTHONIOENCODING: utf-8
+      NB_FPS_SCALE: "0.05"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check (classic scripts and ES modules)
+        run: |
+          set -e
+          for f in js/*.js sw.js js/earth/osm_worker.js; do node -e "new Function(require('fs').readFileSync('$f','utf8'))" || { echo "::error file=$f::syntax error"; exit 1; }; done
+          for f in js/earth/*.js; do [ "$f" = js/earth/osm_worker.js ] && continue; cp "$f" /tmp/check.mjs; node --check /tmp/check.mjs || { echo "::error file=$f::syntax error"; exit 1; }; done
+      - name: Service worker lists every game script
+        run: |
+          set -e
+          for f in $(grep -o 'src="js/[^"]*"' index.html | sed 's/src="//;s/"//'); do grep -q "\"./$f\"" sw.js || { echo "::error file=sw.js::$f is missing from the offline cache list"; exit 1; }; done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright
+        run: |
+          pip install playwright==1.47.0 fastapi uvicorn httpx
+          python -m playwright install --with-deps --force chrome
+      - name: AI contacts endpoint (stub client, no API key)
+        run: python tests/ai_contacts_test.py
+      - name: Systems
+        run: python tests/systems_test.py
+      - name: Features
+        run: python tests/features_test.py
+      - name: Mobile
+        run: python tests/mobile_test.py
+      - name: Finale
+        run: python tests/finale_test.py
+      - name: Emergency services
+        run: python tests/emergency_test.py
+      - name: Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots/
+          retention-days: 7
