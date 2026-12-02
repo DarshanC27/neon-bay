@@ -77,6 +77,11 @@
     buildPost();
     R.resize(); addEventListener("resize", R.resize);
     warmShaders();
+    // Built-in (integrated) graphics start two steps down the quality ladder instead of at the top, so the first
+    // minute isn't spent stuttering while adaptive quality finds its level. It still steps up when there's headroom.
+    R.gpu = (() => { try { const gl = renderer.getContext(), e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? String(gl.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ""; } catch (e) { return ""; } })();
+    R.weakGpu = /Intel|UHD|Iris|Radeon\(TM\) Graphics|Radeon Graphics|Vega \d|Mali|Adreno|PowerVR|SwiftShader|llvmpipe/i.test(R.gpu) && !/RTX|GTX|Radeon RX|Arc A/i.test(R.gpu);
+    if (R.weakGpu && !mob && G.settings.autoQuality !== false) applyQuality(2);
     // mouse look (pointer lock while playing)
     canvas.addEventListener("mousedown", () => { if (G.state.mode === "play" && document.pointerLockElement !== canvas && canvas.requestPointerLock) { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* not allowed */ } } });
     // fallback when pointer lock is unavailable: hold the right mouse button and drag to look
@@ -200,13 +205,14 @@
         const u = comp.uniforms; u.src.value = sceneRT.texture; u.b0.value = blur[0][0].texture; u.b1.value = blur[1][0].texture; u.b2.value = blur[2][0].texture;
         u.exposure.value = renderer.toneMappingExposure; u.time.value = (G.time || 0) % 100; u.bloom.value = lerp(0.18, 0.6, n01) + G.weather.rain * 0.12;
         const sp = P.car ? P.car.speed : 0; u.ca.value = P.car && P.car.ctrl.boost ? 0.006 : clamp((sp - 380) / 30000, 0, 0.004);
-        u.sat.value = lerp(1.1, 1.0, G.weather.rain) * (1 - n01 * 0.04); u.lift.value.setRGB(0.012 + n01 * 0.01, 0.018 + n01 * 0.012, 0.03 + n01 * 0.035);
+        u.sat.value = lerp(0.98, 0.84, G.weather.rain) * (1 - n01 * 0.04); /* real daylight is less saturated than a cartoon; overcast rain mutes it further */ u.lift.value.setRGB(0.012 + n01 * 0.01, 0.018 + n01 * 0.012, 0.03 + n01 * 0.035);
         pass(comp, null); renderer.setRenderTarget(null); renderer.toneMapping = tm; skyMat.uniforms.inv.value = 0;
       },
     };
     post.resize();
   }
-  R.setPost = (on) => { G.settings.post = on; if (on && !post) buildPost(); else if (!on && post) { post.sceneRT.dispose(); post = null; } };
+  R.setPost = (on) => { G.settings.post = on; if (on && !post) { buildPost(); if (post) applyQuality(qLevel); } else if (!on && post) { post.sceneRT.dispose(); post = null; } };
+  R.postFx = () => post; // tests and the quality ladder
   R.size = () => [Wd, Hd];
   R.screenToWorld = (sx, sy) => [cam.x, cam.y];
 
@@ -686,8 +692,10 @@
         const tt = textTex(b.sign, b.neon || "#fff"), tw = Math.min(b.w - 10, b.sign.length * 11 + 30);
         const sm = new THREE.MeshBasicMaterial({ map: tt, toneMapped: false, transparent: true });
         const front = new THREE.Mesh(new THREE.PlaneGeometry(tw, tw * 96 / 512), sm); front.rotation.y = Math.PI; front.position.set(cx, Math.min(H - 10, 34), b.y - 0.8); SG.add(front);
-        sm.side = THREE.DoubleSide; sm.forceSinglePass = true; // the wall sign and the rooftop sign share one material (and one draw call)
-        const top = new THREE.Mesh(new THREE.PlaneGeometry(tw * 1.3, tw * 1.3 * 96 / 512), sm); top.position.set(cx, H + 20, b.y + 6); SG.add(top);
+        // the rooftop sign is two one-sided faces back to back, so it reads the right way round from the street and from
+        // behind (a single two-sided plane showed mirrored text to everyone on the street side)
+        const topGeo = new THREE.PlaneGeometry(tw * 1.3, tw * 1.3 * 96 / 512);
+        for (const [ry, dz] of [[Math.PI, -0.3], [0, 0.3]]) { const top = new THREE.Mesh(topGeo, sm); top.rotation.y = ry; top.position.set(cx, H + 20, b.y + 6 + dz); SG.add(top); }
         const gk = "glow" + (b.neon || "#fff");
         let gm = matCache[gk]; if (!gm) { gm = matCache[gk] = new THREE.MeshBasicMaterial({ map: radialTex, color: b.neon, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }); signGlows.push(gm); }
         const glow = new THREE.Mesh(new THREE.PlaneGeometry(220, 120), gm);
@@ -1114,21 +1122,33 @@
 
   // ---------- rain ----------
   let rain; const RAIN_N = 1800;
+  // Rain: thin streaks that fade from the drop to its tail (motion blur rather than solid sticks), lit like the scene
+  // (bright on a grey day, faint at night except near lights), plus spray thrown up by tyres on a wet road.
   function buildRain() {
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RAIN_N * 6), 3));
-    rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xbfd2ff, transparent: true, opacity: 0 })); rain.frustumCulled = false; scene.add(rain);
+    const col = new Float32Array(RAIN_N * 8); for (let i = 0; i < RAIN_N; i++) col.set([1, 1, 1, 1, 1, 1, 1, 0], i * 8); // lower end solid, upper end clear
+    g.setAttribute("color", new THREE.BufferAttribute(col, 4));
+    rain = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xbfd2ff, vertexColors: true, transparent: true, opacity: 0, depthWrite: false })); rain.frustumCulled = false; scene.add(rain);
     rain.userData.drops = Array.from({ length: RAIN_N }, () => [rand(-600, 600), rand(0, 500), rand(-600, 600), rand(0.8, 1.2)]);
   }
+  const RAIN_DAY = new THREE.Color(0xc4d2ea), RAIN_NIGHT = new THREE.Color(0x4a5670);
   function drawRain(dt) {
     const r = G.weather.rain; rain.visible = r > 0.02; if (!rain.visible) return;
-    rain.material.opacity = 0.45 * r;
+    rain.material.opacity = 0.5 * r; rain.material.color.copy(RAIN_DAY).lerp(RAIN_NIGHT, lastN01);
     const pos = rain.geometry.attributes.position.array, c = cam3.tgt, n = Math.floor(RAIN_N * r);
     rain.userData.drops.forEach((d, i) => {
-      d[1] -= 700 * d[3] * dt; if (d[1] < 0) { d[1] += 500; d[0] = rand(-600, 600); d[2] = rand(-600, 600); }
+      d[1] -= 760 * d[3] * dt; if (d[1] < 0) { d[1] += 500; d[0] = rand(-600, 600); d[2] = rand(-600, 600); }
       const x = c.x + d[0], y = d[1], z = c.z + d[2], on = i < n;
-      pos[i * 6] = x; pos[i * 6 + 1] = on ? y : -999; pos[i * 6 + 2] = z; pos[i * 6 + 3] = x + 3; pos[i * 6 + 4] = on ? y + 16 * d[3] : -999; pos[i * 6 + 5] = z + 2;
+      pos[i * 6] = x; pos[i * 6 + 1] = on ? y : -999; pos[i * 6 + 2] = z; pos[i * 6 + 3] = x + 2.2; pos[i * 6 + 4] = on ? y + 13 * d[3] : -999; pos[i * 6 + 5] = z + 1.5;
     });
     rain.geometry.attributes.position.needsUpdate = true;
+    // tyre spray: a fine mist behind each wheel of fast cars near the camera (paved ground only, not boats or aircraft)
+    const wet = r;
+    if (wet > 0.25) for (const k of G.cars) {
+      if (k.wrecked || k.s.air || k.s.boat || k.speed < 160 || Math.abs(k.x - c.x) > 700 || Math.abs(k.y - c.z) > 700 || Math.random() > wet * 0.9) continue;
+      const ca = Math.cos(k.a), sa = Math.sin(k.a), back = k.s.w * 0.42, side = k.s.h * 0.4, sp = Math.min(1, k.speed / 420);
+      for (const sd of [-1, 1]) G.spawnFx("smoke", k.x - ca * back - sa * side * sd, k.y - sa * back + ca * side * sd, { z: 2, vx: -ca * k.speed * 0.25 + rand(-12, 12), vy: -sa * k.speed * 0.25 + rand(-12, 12), vz: rand(6, 16), size: 4 + sp * 5, life: 0.45, max: 0.45, color: "#d5dde8" });
+    }
   }
 
   // ---------- dynamic objects (cars, people, heli, markers, ropes) ----------
@@ -1212,8 +1232,8 @@
     envT = 2;
     ambientEnv(scene); // anything built since the last sweep (other modules add their own models) joins the sky lighting
     // re-render the reflection map only when the sky really changed (time of day moved on, or the weather did)
-    // (each refresh stalls a frame for 30-100 ms, so only a visible change counts: ~20 game minutes, or a clear shift in light / rain)
-    const key = Math.round(G.state.hour * 3) + "|" + Math.round(G.weather.rain * 4) + "|" + Math.round(n01 * 6);
+    // (each refresh stalls a frame for 30-100 ms, so only a visible change counts: ~40 game minutes, or a clear shift in light / rain)
+    const key = Math.round(G.state.hour * 1.5) + "|" + Math.round(G.weather.rain * 4) + "|" + Math.round(n01 * 6);
     if (key !== envKey) { envKey = key; refreshEnv(); }
   }
   function buildClouds() {
@@ -1592,6 +1612,22 @@
     for (const o of hid) o.visible = false;
     for (const r of tmp) scene.remove(r);
   }
+  // Models that stream in after start (the 3D people) get their shaders compiled in the background, using the GPU's
+  // parallel compile where it has one, so their first appearance on screen doesn't freeze the game.
+  const texQueue = [];
+  const TEX_SLOTS = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap", "bumpMap"];
+  R.warm = (obj) => { obj.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && !texQueue.includes(m[k])) texQueue.push(m[k]); });
+    try { ambientEnv(obj); const p = asDrawn(() => (renderer.compileAsync ? renderer.compileAsync(obj, camera, scene) : (renderer.compile(obj, camera, scene), null))); /* same target as a real frame, so the same shader variant */ if (p && p.catch) p.catch(() => {}); } catch (e) { /* an optimisation only */ } };
+  // Shadows use their own small shaders, which a compile pass doesn't cover. The model spends two frames out of
+  // sight below the street inside the shadow box, so those compile now (once for all people) rather than the moment
+  // the first person steps into the sunlight.
+  const shadowWarm = [];
+  function warmShadows() {
+    for (let i = shadowWarm.length - 1; i >= 0; i--) { const w = shadowWarm[i]; if (w.t-- > 0) { w.obj.position.set(cam3.tgt.x, -60, cam3.tgt.z); sun.shadow.needsUpdate = true; } else { scene.remove(w.obj); shadowWarm.splice(i, 1); } }
+  }
+  R.warmShadow = (obj) => { if (obj.parent) return; obj.scale.setScalar(10); scene.add(obj); shadowWarm.push({ obj, t: 2 }); };
+  // ...and their textures go up to the GPU one per frame, instead of all at once the first time someone is on screen
+  function uploadQueued() { const t = texQueue.shift(); if (t) try { renderer.initTexture(t); } catch (e) { /* uploads on first use instead */ } }
   let carGlass, carChrome, carTrim, blobMat, crackMat;
   // Car bodies: a side profile (bumper, sloped hood, raked windshield, tapered cabin, trunk) extruded across the
   // car's width with rounded edges. Built once per car type and part, then shared by every car of that type.
@@ -1853,7 +1889,7 @@
     if (r.seed === undefined) r.seed = key && typeof key === "object" ? (key._pid = key._pid || (key.id != null ? key.id : Math.random() * 1e9 | 0)) : key; // the same person always gets the same body
     const p = r.root.position, d = Math.abs(p.x - cam3.tgt.x) + Math.abs(p.z - cam3.tgt.z);
     if (r.real) { if (d > 560 && role !== "player" && role !== "seat") PE.detach(r); return; }
-    if (d < 460 || role === "player" || role === "seat") { const k = role === "player" || role === "seat" ? (PE.has(r.playerKey = r.playerKey || "athletic_man") ? r.playerKey : PE.pick(r.seed, "civ")) : PE.pick(r.seed, role); if (k) PE.attach(r, k); }
+    if (d < 460 || role === "player" || role === "seat") { const k = role === "player" || role === "seat" ? (PE.has(r.playerKey = r.playerKey || "athletic_man") ? r.playerKey : PE.pick(r.seed, "civ")) : PE.pick(r.seed, role); if (k) PE.attach(r, k, role === "player" || role === "seat"); }
   }
   R.realPeople = () => (G.people ? G.people.active : 0);
   const outfitCache = {}; const heroOutfit = (id) => outfitCache[id] || (outfitCache[id] = JSON.stringify((G.heroes.LIST[id] || G.heroes.LIST.kai).outfit));
@@ -1898,7 +1934,7 @@
   }
   function updatePeople(dt, time) {
     const seen = peopleSeen, tgt = cam3.tgt, near = (x, y, r) => Math.abs(x - tgt.x) < r && Math.abs(y - tgt.z) < r;
-    seen.clear(); farN = 0;
+    seen.clear(); farN = 0; if (G.people) G.people.budget = 1;
     for (const p of G.peds) {
       if (!near(p.x, p.y, 1000)) continue;
       const dC = Math.abs(p.x - tgt.x) + Math.abs(p.y - tgt.z);
@@ -2177,15 +2213,20 @@
     if (!G.settings.mobile && (G.settings.post !== false) !== p.post) R.setPost(p.post);
     G.settings.autoQuality = p.auto; applyQuality(p.auto ? qLevel : 0);
   };
-  const QL = [{ pr: 1, sh: 1, every: 1 }, { pr: 1, sh: 1, every: 2 }, { pr: 0.82, sh: 1, every: 2 }, { pr: 0.68, sh: 0.5, every: 3 }];
+  // Each step trades the least visible detail first: shadows re-rendered every 2nd frame and no ambient occlusion,
+  // then no multisampling in the film-look pass (on built-in graphics that one alone is worth ~25% of the frame),
+  // then lower resolution, then smaller shadows.
+  const QL = [{ pr: 1, sh: 1, every: 1, ao: true, msaa: 4 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 4 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 0 },
+    { pr: 0.85, sh: 1, every: 2, ao: false, msaa: 0 }, { pr: 0.7, sh: 0.5, every: 3, ao: false, msaa: 0 }];
   let qLevel = 0, qAcc = 0, qN = 0, qSq = 0, qHold = 4, qGood = 0, qNeed = 12, qLast = 0, qTrial = 0, qFps = 60;
   function applyQuality(l) {
     qLevel = clamp(Math.round(l), 0, QL.length - 1); const q = QL[qLevel];
     shadowEvery = q.every; shadowTick = 99;
     const pr = Math.max(0.6, basePR * q.pr); if (Math.abs(renderer.getPixelRatio() - pr) > 0.01) { renderer.setPixelRatio(pr); R.resize(); }
     const sz = Math.round(baseShadow * q.sh); if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+    if (post) { post.ao = q.ao; if (post.sceneRT.samples !== q.msaa) { post.sceneRT.samples = q.msaa; post.sceneRT.dispose(); } }
   }
-  R.quality = () => ({ level: qLevel, auto: G.settings.autoQuality !== false, pixelRatio: renderer.getPixelRatio(), shadowEvery, shadowMap: sun.shadow.mapSize.x, fps: Math.round(qFps) });
+  R.quality = () => ({ msaa: post ? post.sceneRT.samples : 0, ao: !!(post && post.ao), level: qLevel, auto: G.settings.autoQuality !== false, pixelRatio: renderer.getPixelRatio(), shadowEvery, shadowMap: sun.shadow.mapSize.x, fps: Math.round(qFps) });
   R.setQuality = (v) => { if (v === "auto") { G.settings.autoQuality = true; qHold = 2; qAcc = qN = qSq = 0; } else { G.settings.autoQuality = false; applyQuality(v); } };
   function autoQuality() {
     const now = performance.now(), ms = now - qLast; qLast = now;
@@ -2206,7 +2247,7 @@
   R.draw = function (time, opts = {}) {
     if (!warmedPlay && G.state.mode === "play") { warmedPlay = true; warmShaders(); } // again once the street is populated: people, parked cars, plates
     const dt = clamp(time - lastT, 0, 0.1); lastT = time; frameDt = dt;
-    syncPreset(); autoQuality();
+    syncPreset(); autoQuality(); uploadQueued(); warmShadows();
     const n01 = lighting(G.state.hour, time); lastN01 = n01;
     tagN = 0; tagPool.forEach((s) => (s.visible = false));
     updateCars(dt, n01, time);

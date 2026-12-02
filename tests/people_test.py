@@ -30,6 +30,17 @@ try:
         check("the player in plain clothes is a real person", js("(() => { let n = 0; G.render.scene.traverse(o => { if (o.isSkinnedMesh) n++; }); return n; })()") > 0)
         if SHOTS: js("G.debug.setTime(14); (() => { const P = G.player; G.finale.cam = { px: P.x + 120, py: P.y + 30, pz: 16, lx: P.x + 45, ly: P.y, lz: 9, fov: 40 }; })()"); time.sleep(1.5); pg.screenshot(path=str(OUT / "90_real_people.png"))
         if SHOTS: js("G.finale.cam = null")
+        # performance: every body part shares one skeleton (one bone texture per person), bodies have fixed bounds so
+        # off-screen people are skipped, and walking between crowds reuses pooled bodies instead of piling up textures
+        ppl = js("""(() => { const PE = G.people, sk = []; let culled = true; for (const R of PE.live) { const s = new Set(); R.real.model.traverse((o) => { if (o.isSkinnedMesh) { s.add(o.skeleton); if (!o.frustumCulled || !o.boundingSphere) culled = false; } }); sk.push(s.size); }
+          return { live: PE.live.size, maxSkel: Math.max(0, ...sk), culled }; })()""")
+        check("each real body shares one skeleton and has fixed bounds", ppl["live"] > 0 and ppl["maxSkel"] == 1 and ppl["culled"], str(ppl))
+        tex = []
+        for i in range(6):
+            js("(() => { const ps = G.peds.filter(p => !p.keepTest && G.world.cityAt(p.x, p.y)); const p = ps[Math.floor(Math.random() * ps.length)]; G.player.x = p.x - 40; G.player.y = p.y; })()"); time.sleep(1.5)
+            tex.append(js("G.render.renderer.info.memory.textures"))
+        js("(() => { const p = G.peds.find(p => p.keepTest); G.player.x = p.x - 60; G.player.y = p.y; })()"); time.sleep(1)
+        check("bodies are reused: GPU textures don't pile up between crowds", tex[-1] - tex[1] < 40 and js("G.people.pooled()") > 0, f"{tex} pooled {js('G.people.pooled()')}")
         # dogs: walkers with a dog at heel
         for _ in range(30):
             if js("G.dogs && G.dogs.ready"): break

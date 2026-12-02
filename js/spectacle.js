@@ -202,7 +202,7 @@
     blimp.beacon.material.color.set(Math.floor(time * 2) % 2 ? 0xff2040 : 0x330008);
     paintT -= dt;
     if (paintT <= 0) { // repainting a sign means a canvas redraw + a texture upload: skip the ones too far away to read
-      paintT = 0.08; paintN++;
+      paintT = 0.12; paintN++; // ~8 updates a second is plenty for a scrolling sign, and each one is a texture upload
       const cp = G.render.camera.position, nearCam = (p, r) => Math.abs(p.x - cp.x) < r && Math.abs(p.z - cp.z) < r;
       const slow = paintN % 16 === 1; // far signs still get a fresh frame now and then (and their first one), so they never show blank
       if (slow || nearCam(blimp.g.position, 3600)) paintBlimp(time);
