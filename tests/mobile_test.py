@@ -92,7 +92,7 @@ with sync_playwright() as p:
     js("window.dispatchEvent(Object.assign(new Event('deviceorientation'), { beta: 3, gamma: 10, alpha: 0 }))"); time.sleep(0.3)
     check("small wobble inside the dead zone = straight", abs(js("G.touch.tilt")) < 0.05)
     check("phones keep the light graphics profile (no HDR pass, adaptive quality on)", js("G.settings.mobile === true && G.render.quality().auto === true && G.render.quality().shadowMap <= 1024 && !G.render.scene.environment"), str(js("G.render.quality()")))
-    js("G.render.setQuality(3)"); time.sleep(0.3)
+    js("G.render.setQuality(4)"); time.sleep(0.3)
     check("lowest quality level drops the resolution on a phone", js("G.render.quality().pixelRatio") < 1, str(js("G.render.quality()")))
     js("G.render.setQuality('auto')")
     check("no runtime error", not js("G.lastError ? String(G.lastError) : ''"), js("G.lastError ? String(G.lastError) : ''"))

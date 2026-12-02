@@ -37,13 +37,18 @@
   function prepTemplate(key, scene) {
     scene.traverse((o) => {
       if (o.isMesh) {
-        o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; // skinned bounds don't follow the pose
+        o.castShadow = true; o.receiveShadow = true;
+        // Skinned bounds don't follow the pose, and working them out vertex by vertex is slow. A fixed sphere round the
+        // whole person (standing, sitting or lying down) is cheap, and lets anyone off screen be skipped.
+        if (o.isSkinnedMesh) { o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7); o.frustumCulled = true; } else o.frustumCulled = false;
         const ms = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of ms) { m.envMapIntensity = G.AMBIENT_ENV || 0.42; if (m.transparent && m.alphaTest === 0) { m.alphaTest = 0.4; m.transparent = false; } } // hair cards: cut-out, no sorting
       }
     });
     let hipY = 0.94; scene.traverse((o) => { if (o.isBone && o.name === "Hips") hipY = o.position.y; });
     cast[key] = { scene, hipY }; P.ready = true;
+    if (G.render && G.render.warm) G.render.warm(scene);
+    if (G.render && G.render.warmShadow && !P.shadowWarmed) { P.shadowWarmed = true; G.render.warmShadow(THREE.SkeletonUtils.clone(scene)); } // every body shares the same two shadow shaders
   }
   P.pick = function (key, role) {
     const list = (ROLE[role] || CIVILIANS).filter((k) => cast[k]); if (!list.length) return null;
@@ -62,11 +67,39 @@
     ["LeftFoot", (R) => R.L.ft, "LeftToeBase", null], ["RightFoot", (R) => R.R.ft, "RightToeBase", null],
   ];
   const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4();
-  P.attach = function (R, key) {
-    if (!cast[key] || R.real || P.active >= P.MAX) return false;
+  // Bodies are pooled per character: a person walking out of range hands their body back, and the next person who
+  // needs that character reuses it. A fresh copy (skeleton clone, bone textures, animation mixer) costs a lot, so at
+  // most one is made per frame; anyone else waits a frame or two as a simple figure. Spare bodies over the pool limit
+  // free their GPU bone textures.
+  const pool = {}, POOL_MAX = 4;
+  P.budget = 1; // fresh copies allowed this frame (reset by the renderer every frame)
+  function freshBody(key) {
     const t = cast[key], model = THREE.SkeletonUtils.clone(t.scene), holder = new THREE.Group();
-    holder.rotation.y = Math.PI / 2; holder.scale.setScalar(10); holder.add(model); R.root.add(holder); // model faces +Z in metres; the rig faces +X in decimetres
+    holder.rotation.y = Math.PI / 2; holder.scale.setScalar(10); holder.add(model); // model faces +Z in metres; the rig faces +X in decimetres
+    // The clone gives every body part (23 of them) its own copy of the skeleton: 23 bone textures to upload and 23
+    // skeletons to update every frame. They all use the same bones with the same bind pose, so they share one.
+    let shared = null;
+    model.traverse((o) => {
+      if (!o.isSkinnedMesh) return; if (!shared) { shared = o.skeleton; return; }
+      const sk = o.skeleton;
+      if (sk.bones.length === shared.bones.length && sk.bones.every((b, i) => b === shared.bones[i]) && sk.boneInverses.every((m, i) => m.equals(shared.boneInverses[i]))) { sk.dispose(); o.skeleton = shared; }
+    });
+    model.traverse((o) => { if (o.isSkinnedMesh) o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7); });
     const bones = {}; model.traverse((o) => { if (o.isBone) bones[o.name] = o; });
+    const rest = new Map(); model.traverse((o) => { if (o.isBone) rest.set(o, o.quaternion.clone()); });
+    const mixer = new THREE.AnimationMixer(model), actions = {};
+    for (const n in CLIP) { const c = clips[CLIP[n]]; if (c) actions[n] = mixer.clipAction(c); }
+    return { key, model, holder, bones, rest, hipsRest: bones.Hips ? bones.Hips.position.clone() : null, mixer, actions, hipY: t.hipY };
+  }
+  function dropBody(b) { b.mixer.stopAllAction(); b.mixer.uncacheRoot(b.model); const done = new Set(); b.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton && !done.has(o.skeleton)) { done.add(o.skeleton); o.skeleton.dispose(); } }); }
+  P.attach = function (R, key, force) {
+    if (!cast[key] || R.real || P.active >= P.MAX) return false;
+    let body = pool[key] && pool[key].pop();
+    if (!body) { if (P.budget <= 0 && !force) return false; P.budget--; body = freshBody(key); }
+    const { model, holder, bones, rest, mixer, actions } = body;
+    for (const [b, q] of rest) b.quaternion.copy(q); // back to the rest pose before calibrating
+    if (body.hipsRest) bones.Hips.position.copy(body.hipsRest);
+    holder.position.set(0, 0, 0); R.root.add(holder);
     for (const m of R.parts) m.visible = false; // the procedural body stays as an invisible skeleton to drive from
     // calibration at rest: both skeletons in their rest pose
     R.root.updateMatrixWorld(true);
@@ -82,18 +115,19 @@
       }
       cal.push({ b, j, restJinv: qJ.clone().invert(), base: A.multiply(qB) });
     }
-    const rest = new Map(); model.traverse((o) => { if (o.isBone) rest.set(o, o.quaternion.clone()); });
-    const mixer = new THREE.AnimationMixer(model), actions = {};
-    for (const n in CLIP) { const c = clips[CLIP[n]]; if (c) { const a = mixer.clipAction(c); a.enabled = true; a.setEffectiveWeight(0); a.play(); actions[n] = a; } }
+    for (const a of Object.values(actions)) { a.enabled = true; a.setEffectiveWeight(0); a.play(); }
     let h = 0; const s = String(key) + (R.root.id || 0); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-    R.real = { key, model, holder, bones, cal, rest, mixer, actions, cur: null, hipY: t.hipY, idleVar: ["idle", "idle", "look", "phone", "text", "talk"][Math.abs(h) % 6], ph: (Math.abs(h) % 100) / 100 };
+    R.real = Object.assign(body, { cal, cur: null, idleVar: ["idle", "idle", "look", "phone", "text", "talk"][Math.abs(h) % 6], ph: (Math.abs(h) % 100) / 100 });
     for (const a of Object.values(actions)) a.time = R.real.ph * a.getClip().duration;
     P.active++; P.live.add(R);
     return true;
   };
   P.detach = function (R) {
-    if (!R.real) return; R.real.mixer.stopAllAction(); R.root.remove(R.real.holder); for (const m of R.parts) m.visible = true; R.real = null; P.active--; P.live.delete(R);
+    const b = R.real; if (!b) return; b.mixer.stopAllAction(); R.root.remove(b.holder); for (const m of R.parts) m.visible = true; R.real = null; P.active--; P.live.delete(R);
+    const list = pool[b.key] || (pool[b.key] = []);
+    if (list.length < POOL_MAX) list.push(b); else dropBody(b);
   };
+  P.pooled = () => Object.values(pool).reduce((n, l) => n + l.length, 0);
   // bodies whose person left the scene (despawned, car scrapped) go back to the pool
   P.live = new Set();
   P.prune = function (scene) { for (const R of P.live) { let o = R.root; while (o && o !== scene) o = o.parent; if (!o) P.detach(R); } };

@@ -145,7 +145,8 @@ mainland cities sit on the same road grid and are joined by highways:
 - **Speed:**
   - Buildings, signs and props are merged into a few big meshes per map chunk, and a car is about 10 meshes instead of 45.
   - Distant pedestrians are drawn as instanced figures, parked cars are frozen until something touches them, and the HUD only touches the page when a value changes.
-  - **Adaptive quality** watches the frame rate. If the game cannot hold about 45 fps it re-renders shadows less often, then lowers the resolution, then halves the shadow map, and steps back up when there is headroom. Turn it off with Phone → Settings → *Graphics: adaptive quality*.
+  - **Adaptive quality** watches the frame rate. If the game cannot hold about 45 fps it re-renders shadows less often and drops ambient occlusion, then turns off multisampling in the film-look pass (the biggest single cost on built-in graphics), then lowers the resolution, then halves the shadow map, and steps back up when there is headroom. Built-in graphics (Intel, AMD Radeon Graphics, phone GPUs) start two steps down so the first minute doesn't stutter. Turn it off with Phone → Settings → *Graphics: adaptive quality*.
+  - **No hitches from people:** the 3D people's shaders compile in the background and their textures upload one per frame while they stream in, each body shares one skeleton across its parts, and bodies are pooled and reused as people come and go (at most one new copy per frame).
 
 ## 🎯 Campaign: 100 missions
 Press **P → 🎯 Missions** to see every chapter. The next mission is always marked on your map with its contact's face; walk or drive into the marker and press **E**. Completed missions can be replayed straight from the phone.
