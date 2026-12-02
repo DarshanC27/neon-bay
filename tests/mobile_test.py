@@ -99,3 +99,4 @@ with sync_playwright() as p:
     b.close()
 print("ERRORS:", errs[:8] or "none")
 print(f"{sum(results)}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results) else 1)

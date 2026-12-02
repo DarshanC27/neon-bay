@@ -1,5 +1,6 @@
 """City emergency services: fire engine puts out a burning wreck, tow truck hauls it away, ambulance crew treats a
 pedestrian, first aid by the player, traffic pulls over for sirens, stealing an emergency vehicle."""
+import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -89,7 +90,8 @@ with sync_playwright() as p:
     time.sleep(0.8); shot("83_ems_ambulance")
 
     check("no runtime error", not js("G.lastError ? String(G.lastError) : ''"), js("G.lastError ? String(G.lastError) : ''"))
-    check("fps", js("G.fps") >= 25, js("G.fps"))
+    check("fps", js("G.fps") >= 25 * FPSK, js("G.fps"))
     b.close()
 print("ERRORS:", errs[:8] or "none")
 print(f"{sum(results)}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results) else 1)

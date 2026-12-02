@@ -73,8 +73,20 @@
   const setHtml = (id, v) => { if (hudLast[id] !== v) { hudLast[id] = v; $(id).innerHTML = v; } };
   const setStyle = (id, prop, v) => { const k = id + "." + prop; if (hudLast[k] !== v) { hudLast[k] = v; $(id).style[prop] = v; } };
   const setClass = (id, cls, on) => { const k = id + "#" + cls; if (hudLast[k] !== on) { hudLast[k] = on; $(id).classList.toggle(cls, on); } };
+  // ---------- accessibility: colour-blind HUD palettes, HUD text size, reduced flashing ----------
+  // Settings live in G.settings (saved with the game); applied whenever they change, including after a save loads.
+  let accessKey = "";
+  U.applyAccess = function () {
+    const S = G.settings, key = `${S.cb || "off"}|${S.uiScale || 1}|${!!S.calm}`; if (key === accessKey) return; accessKey = key;
+    const root = document.documentElement, pal = { off: null, deut: ["#3fa9f5", "#ff9f1c", "#8ecbff"], trit: ["#19c3c3", "#ff4d6d", "#9ff0f0"] }[S.cb || "off"];
+    if (pal) { root.style.setProperty("--ok", pal[0]); root.style.setProperty("--bad", pal[1]); root.style.setProperty("--money", pal[2]); }
+    else ["--ok", "--bad", "--money"].forEach((v) => root.style.removeProperty(v));
+    root.style.setProperty("--hudz", S.uiScale || 1);
+    root.classList.toggle("calm", !!S.calm);
+  };
   U.update = function (dt) {
     const s = G.state;
+    U.applyAccess();
     shownMoney += (s.money - shownMoney) * Math.min(1, dt * 6);
     if (Math.abs(s.money - shownMoney) < 1) shownMoney = s.money;
     setText("money", fmtMoney(shownMoney));
@@ -86,7 +98,7 @@
     const d = W.districtAt(P.x, P.y);
     if (d !== lastDistrict) { lastDistrict = d; const el = $("district"); el.textContent = W.DISTRICT_NAMES[d] || d; el.classList.remove("show"); void el.offsetWidth; el.classList.add("show"); }
     setStyle("hpbar", "width", Math.round((P.car ? (P.car.hp / P.car.s.hp) * 100 : P.hp) * 2) / 2 + "%");
-    setStyle("hpbar", "background", P.car ? "#22d3ee" : "#19f5a0");
+    setStyle("hpbar", "background", P.car ? "#22d3ee" : "var(--ok)");
     setStyle("nitrobar", "width", Math.round(P.nitro * 200) / 2 + "%");
     setText("hplabel", P.car ? "CAR" : "HP");
     const m = G.missions.active;
@@ -127,16 +139,30 @@
     for (const c of G.cars) if (c.driver === "racer") { const [x, y] = toMM(c.x, c.y); mmc.fillStyle = "#ffd60a"; mmc.beginPath(); mmc.arc(x, y, 4, 0, TAU); mmc.fill(); }
     mmc.restore();
     // blips (clamped to edge)
-    const blip = (x, y, icon, color, big) => {
+    // Decluttered blips. Important ones (mission target, waypoint) always show and stick to the rim when far away.
+    // Shops and job markers only show when they are actually inside the minimap ("smart"), and a blip that would overlap
+    // one already drawn is skipped, so the rim never turns into a wall of icons.
+    const mode = G.settings.mmIcons || "smart", drawn = [];
+    const blip = (x, y, icon, color, big, pin) => {
       let [bx, by] = toMM(x, y); const dx = bx - R, dy = by - R, d = Math.hypot(dx, dy), lim = R - 14;
-      if (d > lim) { bx = R + (dx / d) * lim; by = R + (dy / d) * lim; }
+      if (d > lim) { if (!pin && mode !== "all") return; bx = R + (dx / d) * lim; by = R + (dy / d) * lim; }
+      if (!big) for (let i = 0; i < drawn.length; i += 2) if (Math.abs(drawn[i] - bx) < 15 && Math.abs(drawn[i + 1] - by) < 15) return;
+      drawn.push(bx, by);
       mmc.fillStyle = "rgba(0,0,0,0.6)"; mmc.beginPath(); mmc.arc(bx, by, big ? 11 : 9, 0, TAU); mmc.fill();
       mmc.strokeStyle = color; mmc.lineWidth = 2; mmc.stroke();
       mmc.font = `${big ? 12 : 10}px 'Segoe UI Emoji', sans-serif`; mmc.textAlign = "center"; mmc.textBaseline = "middle"; mmc.fillStyle = color; mmc.fillText(icon, bx, by + 1);
     };
-    for (const k of G.missions.shops()) blip(k.x, k.y, k.icon, k.color);
-    for (const k of G.missions.markers()) if (!k.dim) blip(k.x, k.y, k.icon, k.color, k.main);
-    if (G.state.waypoint && !G.missions.active) blip(G.state.waypoint.x, G.state.waypoint.y, "📍", "#c77dff", true);
+    // the important blips go first so they claim their spot before the optional ones
+    const mk = G.missions.markers();
+    for (const k of mk) if (!k.dim && (k.main || k.urgent)) blip(k.x, k.y, k.icon, k.color, true, true);
+    if (G.state.waypoint && !G.missions.active) blip(G.state.waypoint.x, G.state.waypoint.y, "📍", "#c77dff", true, true);
+    // in free roam the next campaign mission is the one thing worth pinning to the rim
+    const nxt = !G.missions.active && G.campaign && G.campaign.available()[0];
+    if (nxt) blip(nxt.x, nxt.y, nxt.icon, nxt.color, true, true);
+    if (mode !== "mission") {
+      for (const k of mk) if (!k.dim && !k.main && !k.urgent && !(nxt && k.x === nxt.x && k.y === nxt.y)) blip(k.x, k.y, k.icon, k.color, false, false);
+      for (const k of G.missions.shops()) blip(k.x, k.y, k.icon, k.color, false, false);
+    }
     if (G.net) G.net.drawMinimap(mmc, toMM, R);
     // player arrow
     mmc.save(); mmc.translate(R, R); mmc.rotate((P.car ? P.car.a : P.a) + rot);
@@ -259,7 +285,7 @@
     const apps = [
       ["🚕", "RideBay", () => phoneRide()], ["📦", "Courier", () => { setWP(W.pois.depot); }], ["🏁", "Races", () => phoneRaces()],
       ["🎯", "Missions", () => G.campaign.phone()], ["🏢", "Empire", () => G.property.phone()], ["🦸", "Agents", () => { U.togglePhone(false); G.agents.openSelect(); }], ["🏆", "Progress", () => G.finale.phone()], ["★", "Story", () => phoneStory()], ["🚗", "Garage", () => phoneGarage()], ["📊", "Stats", () => phoneStats()],
-      ["💾", "Save", () => { G.save(); U.toast("Game saved", "#19f5a0"); }], ["⚙️", "Settings", () => phoneSettings()], ["❓", "Controls", () => U.showHelp(true)],
+      ["💾", "Save", () => { G.save(); U.toast("Game saved", "#19f5a0"); }], ["⚙️", "Settings", () => phoneSettings()], ["❓", "Controls", () => U.showHelp(true)], ["📰", "News", () => G.director.phone()], ["💬", "Contacts", () => G.contacts.phone()],
     ];
     const grid = $("phoneApps");
     apps.forEach(([ic, name, fn], i) => {
@@ -275,7 +301,7 @@
     phoneHome(); G.audio.sfx("whoosh");
   };
   function phoneHome() { menu = null; $("phoneHome").style.display = ""; $("phoneMenu").style.display = "none"; highlightApp(); }
-  function highlightApp() { [...$("phoneApps").children].forEach((c, i) => c.classList.toggle("sel", i === phoneSel)); }
+  function highlightApp() { [...$("phoneApps").children].forEach((c, i) => { c.classList.toggle("sel", i === phoneSel); if (i === phoneSel) c.scrollIntoView({ block: "nearest" }); }); }
   U.updatePhone = function () {
     if (menu) return U.updateMenu();
     const n = U.phoneApps.length;
@@ -332,6 +358,12 @@
       { label: "Graphics: bloom + film look", right: S.post === false ? "OFF" : "ON", act: () => { G.render.setPost(S.post === false); refresh(); } },
       { label: "Graphics: adaptive quality", right: S.autoQuality === false ? "OFF" : "AUTO", act: () => { G.render.setQuality(S.autoQuality === false ? "auto" : 0); refresh(); } },
       { label: "Car handling", right: S.handling === "arcade" ? "ARCADE" : "REALISTIC", act: () => { S.handling = S.handling === "arcade" ? "realistic" : "arcade"; refresh(); } },
+      { label: "Minimap icons", right: ({ smart: "NEARBY", all: "ALL", mission: "MISSION ONLY" })[S.mmIcons || "smart"], act: () => { S.mmIcons = ({ smart: "all", all: "mission", mission: "smart" })[S.mmIcons || "smart"]; refresh(); } },
+      { label: "Random street events", right: S.events === false ? "OFF" : "ON", act: () => { S.events = S.events === false; refresh(); } },
+      { label: "Reduce flashing", right: S.calm ? "ON" : "OFF", act: () => { S.calm = !S.calm; G.ui.applyAccess(); refresh(); } },
+      { label: "Colour-blind HUD", right: ({ off: "OFF", deut: "RED-GREEN", trit: "BLUE-YELLOW" })[S.cb || "off"], act: () => { S.cb = ({ off: "deut", deut: "trit", trit: "off" })[S.cb || "off"]; G.ui.applyAccess(); refresh(); } },
+      { label: "HUD text size", right: Math.round((S.uiScale || 1) * 100) + "%", act: () => { S.uiScale = (S.uiScale || 1) >= 1.3 ? 0.9 : Math.round(((S.uiScale || 1) + 0.1) * 10) / 10; G.ui.applyAccess(); refresh(); } },
+      { label: "Graphics preset", right: ({ low: "LOW", med: "MEDIUM", high: "HIGH", ultra: "ULTRA" })[S.preset || "high"], act: () => { G.render.setPreset(({ low: "med", med: "high", high: "ultra", ultra: "low" })[S.preset || "high"]); refresh(); } },
     ];
     const refresh = () => { const sel = menu ? menu.sel : 0; phoneMenu("Settings", items()); menu.sel = sel; renderMenu(); };
     phoneMenu("Settings", items());

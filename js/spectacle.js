@@ -243,6 +243,6 @@
     const h = G.state.hour;
     if (G.state.started && h > 21 && h < 23.5 && showT <= 0) { showT = rand(1.2, 3); G.campaign.fireworks(rand(91, 99) * T, rand(10, 85) * T, randi(1, 3), 0); }
     G.campaign.updateFireworks(dt);
-    fwK = Math.max(0, fwK - dt * 2.2); fwLight.intensity = fwK * 9000 * (0.4 + n01);
+    fwK = Math.max(0, fwK - dt * 2.2); fwLight.intensity = fwK * 9000 * (0.4 + n01) * (G.settings.calm ? 0.2 : 1);
   };
 })();

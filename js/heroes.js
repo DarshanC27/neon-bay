@@ -134,7 +134,7 @@
     if (!quiet) G.floatText(e.x, e.y, "K.O.", "#ffd60a");
     G.addMoney(60); G.stats.kos = (G.stats.kos || 0) + 1;
     const crew = G.gang.filter((k) => k.crew === e.crew);
-    if (crew.every((k) => k.state === "down")) { G.addMoney(400); G.ui.banner("CREW TAKEN DOWN", "Saltwater Boys cleared  +$400", HEROES[P.hero].color); G.audio.sfx("success"); G.stats.crews = (G.stats.crews || 0) + 1; }
+    if (!e.director && crew.every((k) => k.state === "down")) { G.addMoney(400); G.ui.banner("CREW TAKEN DOWN", "Saltwater Boys cleared  +$400", HEROES[P.hero].color); G.audio.sfx("success"); G.stats.crews = (G.stats.crews || 0) + 1; }
   }
   HZ.hurtEnemy = hurtEnemy; HZ.knockOut = knockOut;
   function alertCrew(c) { for (const k of G.gang) if (k.crew === c && k.state === "idle") { k.state = "chase"; k.aware = true; } }

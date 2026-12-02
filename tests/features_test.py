@@ -1,4 +1,5 @@
 """New systems: Crimson suit (X), 5 agents + abilities + ultimates, agent select, property empire (buy/upgrade/collect/raid), rebindable controls, gamepad."""
+import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -31,7 +32,10 @@ with sync_playwright() as p:
 
     # ---- agent select
     pg.keyboard.press("KeyV"); time.sleep(0.6)
-    for _ in range(5): pg.keyboard.press("ArrowLeft"); time.sleep(0.08)
+    # walk left to Blaze (card 0) with the keyboard; keep pressing if a slow frame swallowed a press
+    for _ in range(14):
+        if js("(() => { const c = document.querySelector('.card.sel'); return c ? c.dataset.i : '' })()") == "0": break
+        pg.keyboard.press("ArrowLeft"); time.sleep(0.15)
     check("agent select opens", js("G.state.mode") == "agents")
     shot("62_agent_select")
     pg.keyboard.press("Enter"); time.sleep(2)
@@ -238,8 +242,59 @@ with sync_playwright() as p:
     check("pedestrians keep to one side of the pavement", pair == "ok", pair)
     check("some pedestrians walk in pairs", js("G.peds.some(p => p.buddy)") or js("G.peds.length") < 8, f"{js('G.peds.filter(p => p.buddy).length')} of {js('G.peds.length')}")
     check("audio realism nodes built", js("(() => { G.audio.init(); return !!G.audio.ctx; })()"))
+    # ---- police tactics + witnesses (js/police.js)
+    js("G.missions.active = null; G.clearWanted(); G.state.noCops = false; G.debug.tp('velvet'); if (G.player.car) G.exitCarForce(); G.cars.filter(c => c.driver === 'police').forEach(c => c.remove = true)"); time.sleep(0.5)
+    js("for (let i = 0; i < 30 && G.peds.length < 20; i++) G.manageSpawns()"); time.sleep(0.5)
+    wit = js("""(() => { G.police.reports = []; const p = G.peds.find(p => p.state === 'walk' && !p.crew); if (!p) return { none: true };
+        G.player.x = p.x + 40; G.player.y = p.y; G.crime(1, 'Assault', 2); return { stars: G.wanted.stars, calls: G.police.reports.length }; })()""")
+    check("a witness calls it in instead of instant stars", wit["stars"] == 0 and wit["calls"] == 1, str(wit))
+    js("G.crime(3, 'Hit a pedestrian', 3)")
+    check("a worse crime during the call makes the report worse", js("G.police.reports.length") == 1 and js("G.police.reports[0].stars") == 3)
+    js("G.police.reports[0].stars = 1; G.police.reports[0].cap = 2")
+    time.sleep(4.2)
+    check("the witness report brings the cops", js("G.wanted.stars") >= 1, js("G.wanted.stars"))
+    js("G.police.reports.push({ ped: G.peds[0], stars: 1, reason: 'Assault', cap: 2, t: 3 }); G.clearWanted()")
+    check("busted / cleared wanted drops pending witness calls", js("G.police.reports.length") == 0)
+    js("G.clearWanted(); G.police.reports = []; G.peds.forEach(p => { if (Math.hypot(p.x - G.player.x, p.y - G.player.y) < 500) p.remove = true; }); G.peds = G.peds.filter(p => !p.remove)")
+    js("G.crime(1, 'Assault', 2)")
+    check("no witness, no wanted level", js("G.wanted.stars") == 0 and js("G.police.reports.length") == 0)
+    srch = js("""(() => { G.crime(2, 'Debug'); G.police.lastX = G.player.x + 400; G.police.lastY = G.player.y; G.wanted.seen = false;
+        const cop = new G.Car('police', G.player.x + 900, G.player.y, 0); cop.driver = 'police'; cop.ai = { stuck: 0, rev: 0, repath: 0, path: null };
+        const sp = G.police.searchPoint(cop); return sp && Math.hypot(sp.x - G.police.lastX, sp.y - G.police.lastY) < 1; })()""")
+    check("out of sight, cops search the last known position", srch)
+    spike = js("""(() => { const c = new G.Car('sedan', G.player.x, G.player.y + 200, 0); G.cars.push(c); G.player.car = c; c.hp = c.s.hp - 1; c.vx = 400; c.vy = 0;
+        G.police.spikes.push({ x: c.x, y: c.y, a: 0, t: 0, mesh: null }); G.police.update(1/60); const r = { spikeT: c.spikeT, speed: Math.hypot(c.vx, c.vy) };
+        G.police.reset(); c.spikeT = 0; G.player.car = null; c.remove = true; return r; })()""")
+    check("a spike strip shreds the tyres and caps speed", spike["spikeT"] > 0 and spike["speed"] <= 191, str(spike))
+    check("roadblock cruisers hold position", js("""(() => { const cop = new G.Car('police', G.player.x + 600, G.player.y, 0); cop.driver = 'police'; cop.ai = { stuck: 0, rev: 0, repath: 0, path: null, block: 10 };
+        G.policeAI(cop, 1/60); const ok = cop.ctrl.hb && cop.ctrl.t === 0; return ok; })()"""))
+    js("G.clearWanted(); G.state.noCops = true")
+    # ---- director AI + Bay News (js/director.js)
+    js("G.settings.events = true; G.debug.tp('velvet')"); time.sleep(1.5)
+    js("for (let i = 0; i < 30 && G.peds.length < 25; i++) G.manageSpawns()"); time.sleep(1)
+    mug = js("""(() => { for (let i = 0; i < 20; i++) { if (G.director.start('mugging')) break; G.manageSpawns(); } const ev = G.director.event;
+        return { kind: ev && ev.kind, thugs: ev ? ev.thugs.length : 0, marker: G.director.available().length }; })()""")
+    check("director starts a mugging with thugs and a marker", mug["kind"] == "mugging" and mug["thugs"] == 2 and mug["marker"] == 1, str(mug))
+    m0 = js("G.state.money")
+    js("G.director.event.thugs.forEach(e => { e.state = 'down'; e.hp = 0; })"); time.sleep(0.5)
+    check("stopping the muggers pays out", js("G.state.money") > m0 and js("G.director.event") is None, f"{m0} -> {js('G.state.money')}")
+    col = js("""(() => { for (let i = 0; i < 20; i++) { if (G.director.start('collapse')) break; G.manageSpawns(); } const ev = G.director.event; return !!(ev && ev.ped.injured && ev.ped.state === 'down'); })()""")
+    check("director: someone collapses and needs first aid", col)
+    js("G.director.event && (G.director.event.ped.injured = false)"); time.sleep(0.4)
+    check("Bay News has headlines", js("G.director.news.length") >= 1, js("G.director.news.map(n => n.text).slice(0, 2)"))
+    js("G.director.phone()"); time.sleep(0.3); check("Phone -> News app opens", "Bay News" in js("document.getElementById('phone').innerText")); js("G.ui.togglePhone(false)")
+    # ---- HUD + accessibility
+    js("G.settings.cb = 'deut'; G.settings.uiScale = 1.2; G.settings.calm = true"); time.sleep(0.3)
+    acc = js("({ ok: getComputedStyle(document.documentElement).getPropertyValue('--ok').trim(), z: getComputedStyle(document.documentElement).getPropertyValue('--hudz').trim(), calm: document.documentElement.classList.contains('calm') })")
+    check("colour-blind palette, HUD size and calm mode apply", acc["ok"] == "#3fa9f5" and acc["z"] == "1.2" and acc["calm"], str(acc))
+    js("G.settings.cb = 'off'; G.settings.uiScale = 1; G.settings.calm = false"); time.sleep(0.3)
+    js("G.render.setPreset('low')"); time.sleep(0.6); lo = js("G.render.quality().pixelRatio")
+    js("G.render.setPreset('high')"); time.sleep(0.6); hi = js("G.render.quality().pixelRatio")
+    check("graphics presets change the render resolution", lo < hi, f"low {lo} / high {hi}")
+    js("G.render.setQuality('auto')")
     check("no runtime error", not js("G.lastError ? String(G.lastError) : ''"), js("G.lastError ? String(G.lastError) : ''"))
-    check("fps", js("G.fps") >= 25, js("G.fps"))
+    check("fps", js("G.fps") >= 25 * FPSK, js("G.fps"))
     b.close()
 print("ERRORS:", errs[:8] or "none")
 print(f"{sum(results)}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results) else 1)

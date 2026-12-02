@@ -654,7 +654,8 @@
     const onScreen = !p.behind && p.sx > 60 && p.sx < Wd - 60 && p.sy > 60 && p.sy < Hd - 60;
     if (onScreen && d < 900) { show("none"); return; }
     let dx = p.sx - Wd / 2, dy = p.sy - Hd / 2; if (p.behind) { dx = -dx; dy = -dy; }
-    const ang = Math.atan2(dy, dx), rx = Wd / 2 - 70, ry = Hd / 2 - 90, k = Math.min(rx / Math.abs(Math.cos(ang) || 1e-6), ry / Math.abs(Math.sin(ang) || 1e-6));
+    // the arrow rides an ellipse, not the screen rectangle, so it never parks in a corner on top of the money / stars / minimap / speedo
+    const ang = Math.atan2(dy, dx), rx = Wd / 2 - 110, ry = Hd / 2 - 110, ca = Math.cos(ang), sa = Math.sin(ang), k = 1 / Math.sqrt((ca * ca) / (rx * rx) + (sa * sa) / (ry * ry));
     if (!A.svg) { A.svg = el.arrow.querySelector("svg"); A.txt = el.arrow.querySelector(".d"); el.arrow.style.left = "0px"; el.arrow.style.top = "0px"; }
     show("block");
     const col = tgt.color || "#fff"; if (A.col !== col) { A.col = col; el.arrow.style.color = col; }

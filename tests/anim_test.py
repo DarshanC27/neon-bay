@@ -1,4 +1,5 @@
 """Animation check: close-up frames of idle, walk, run, sprint, jump, punch, ko + pedestrians; no runtime errors."""
+import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -43,7 +44,8 @@ with sync_playwright() as p:
     js("window.__ped.state = 'down'; window.__ped.timer = 5"); time.sleep(1.0); shot("86_anim_ped_ko")
     js("clearInterval(window.__follow); G.finale.cam = null")
     check("no runtime error", not js("G.lastError ? String(G.lastError) : ''"), js("G.lastError ? String(G.lastError) : ''"))
-    check("fps", js("G.fps") >= 25, js("G.fps"))
+    check("fps", js("G.fps") >= 25 * FPSK, js("G.fps"))
     b.close()
 print("ERRORS:", errs[:8] or "none")
 print(f"{sum(results)}/{len(results)} checks passed")
+raise SystemExit(0 if results and all(results) else 1)

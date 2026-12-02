@@ -217,7 +217,7 @@
       if (n === 25) { G.addMoney(10000); G.state.owned.super = true; G.ui.banner("ALL 25 TOKENS!", "+$10,000 and a free Neon X in your garage", "#22d3ee"); }
     }
     if (P.car) { G.stats.distance += P.car.speed * dt * 0.1; G.stats.topSpeed = Math.max(G.stats.topSpeed, P.car.speed); }
-    if (!attract) { G.updateWanted(dt); G.missions.update(dt); }
+    if (!attract) { G.updateWanted(dt); G.police.update(dt); G.missions.update(dt); G.director.update(dt); }
     if (G.ems) G.ems.update(dt);
     spawnT -= dt; if (spawnT <= 0) { spawnT = 0.2; G.manageSpawns(); }
     G.render.updateFx(dt);

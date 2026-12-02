@@ -6,7 +6,7 @@
   const cam = (G.cam = { x: 0, y: 0, zoom: 1, tz: 1, shake: 0 });
   const cam3 = (G.cam3 = { yaw: -Math.PI / 2, pitch: 0.3, lastMouse: -99, pos: new THREE.Vector3(), tgt: new THREE.Vector3(), fov: 62 });
   G.fx = []; G.skids = [];
-  G.shake = (a) => { cam.shake = Math.max(cam.shake, a); };
+  G.shake = (a) => { if (G.settings && G.settings.calm) a *= 0.35; cam.shake = Math.max(cam.shake, a); }; // "Reduce flashing" also tames the shake
   let renderer, scene, camera, sun, hemi, canvasEl, Wd = 0, Hd = 0, basePR = 1, baseShadow = 2048, ibl = false, haloMat = null;
   const HM = () => G.humanoid;
   const V = (x, y, z = 0) => new THREE.Vector3(x, z, y);
@@ -48,6 +48,7 @@
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
     const mob = !!(G.settings && G.settings.mobile); // phones/tablets: lighter profile
     basePR = Math.min(window.devicePixelRatio || 1, mob ? 1.25 : 1.5); baseShadow = mob ? 1024 : 2048; ibl = !mob;
+    initPR = basePR; initShadow = baseShadow;
     renderer.setPixelRatio(basePR);
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = mob ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     // aerial perspective: on top of the distance fog, a thin haze starts right at the camera, so far streets fade
@@ -87,7 +88,11 @@
       const sn = (G.settings && G.settings.sens) || 1; cam3.yaw += e.movementX * 0.0026 * sn; cam3.pitch = clamp(cam3.pitch + e.movementY * 0.0022 * sn * (G.settings && G.settings.invertY ? -1 : 1), -0.2, 1.15); cam3.lastMouse = G.time;
     });
     const hint = document.getElementById("mousehint");
-    document.addEventListener("pointerlockchange", () => { if (hint) hint.style.display = document.pointerLockElement === canvas ? "none" : ""; });
+    // the hint shows until the player has locked the mouse once, and fades by itself after 12 s so it never sits on the HUD for good
+    let hintDone = false;
+    document.addEventListener("pointerlockchange", () => { if (document.pointerLockElement === canvas) hintDone = true; if (hint) hint.style.display = document.pointerLockElement === canvas || hintDone ? "none" : ""; });
+    if (hint) { const arm = setInterval(() => { if (G.state.mode !== "play") return; clearInterval(arm); // count from when play starts, not from the title screen
+      setTimeout(() => { hint.style.opacity = "0"; setTimeout(() => { hint.style.display = "none"; hintDone = true; }, 700); }, 12000); }, 500); }
   };
   R.releaseMouse = () => { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); };
   R.resize = function () {
@@ -513,6 +518,32 @@
   // physically based wall maps: green channel = roughness, blue = metalness. Walls stay matte; window panes are
   // smooth and mirror the sky, so by day the glass shows the weather and at dusk it catches the sunset.
   const paneMap = (w, h, rects) => canvasTex(w, h, (g) => { g.fillStyle = "#00ff00"; g.fillRect(0, 0, w, h); g.fillStyle = "#0024ff"; for (const [x, y, ww, hh] of rects) g.fillRect(x, y, ww, hh); }, false);
+  // Surface relief for facades: a grey height map (white = proud of the wall, black = recessed) drawn with the same
+  // layout as the colour texture, turned into a tangent-space normal map. Sunlight then picks out recessed windows,
+  // brick mortar, siding boards and corrugated metal instead of lighting a flat painted box.
+  function normalTex(w, h, drawHeight, strength = 3) {
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); drawHeight(g, w, h);
+    const src = g.getImageData(0, 0, w, h).data, out = g.createImageData(w, h), o = out.data;
+    const H = (x, y) => src[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * strength, dy = (H(x, y + 1) - H(x, y - 1)) * strength; // canvas y runs down, texture v runs up
+      const nx = -dx, ny = dy, nz = 1, l = Math.hypot(nx, ny, nz), i = (y * w + x) * 4;
+      o[i] = (nx / l * 0.5 + 0.5) * 255; o[i + 1] = (ny / l * 0.5 + 0.5) * 255; o[i + 2] = (nz / l * 0.5 + 0.5) * 255; o[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+  }
+  const rectsH = (g, list, v) => { g.fillStyle = `rgb(${v},${v},${v})`; for (const [x, y, ww, hh] of list) g.fillRect(x, y, ww, hh); };
+  const RELIEF = {
+    tower: () => normalTex(128, 96, (g) => { for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) { rectsH(g, [[c * 32 + 3, r * 24 + 3, 26, 18]], 150); rectsH(g, [[c * 32 + 5, r * 24 + 5, 22, 14]], 40); } rectsH(g, [0, 1, 2, 3].map((r) => [0, r * 24 + 22, 128, 2]), 235); }),
+    house: () => normalTex(128, 64, (g) => { for (let y = 0; y < 64; y += 6) rectsH(g, [[0, y, 128, 1]], 175); rectsH(g, [[20, 14, 30, 26], [78, 14, 30, 26]], 255); rectsH(g, [[23, 17, 24, 20], [81, 17, 24, 20]], 50); rectsH(g, [[34, 17, 2, 20], [92, 17, 2, 20]], 200); }, 2.5),
+    brick: () => normalTex(128, 96, (g) => { g.fillStyle = "rgb(165,165,165)"; for (let y = 0; y < 96; y += 6) { g.fillRect(0, y, 128, 1); for (let x = (y / 6) % 2 ? 0 : 6; x < 128; x += 12) g.fillRect(x, y, 1, 6); }
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) { const x = 14 + c * 40, y = 10 + r * 48; rectsH(g, [[x - 3, y - 3, 26, 34]], 255); rectsH(g, [[x, y, 20, 28]], 30); rectsH(g, [[x, y + 13, 20, 2], [x + 9, y, 2, 28]], 120); rectsH(g, [[x - 4, y + 31, 28, 4]], 255); } }, 3.5),
+    adobe: () => normalTex(128, 64, (g) => { const r = mulberry32(91); for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(r() * 40); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(r() * 128, r() * 64, 1 + r() * 3, 1 + r() * 3); } for (const x of [18, 82]) { rectsH(g, [[x - 3, 16, 30, 4]], 255); rectsH(g, [[x, 20, 24, 20]], 0); rectsH(g, [[x - 2, 40, 28, 3]], 255); } }, 2.5),
+    glass: () => normalTex(128, 128, (g) => { g.fillStyle = "rgb(190,190,190)"; g.fillRect(0, 0, 128, 128); for (let c = 0; c < 8; c++) rectsH(g, [[c * 16, 0, 1, 128]], 255); for (let r = 0; r < 4; r++) rectsH(g, [[0, r * 32, 128, 3]], 255); }, 2),
+    ware: () => normalTex(64, 64, (g) => { for (let x = 0; x < 64; x++) { const v = Math.round(128 + 120 * Math.sin((x / 8) * Math.PI * 2)); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 1, 64); } }, 1.6),
+  };
   function facade(kind) {
     const lit = mulberry32(kind.length * 31 + 5);
     const dirty = (w, h, fn) => canvasTex(w, h, (g) => { fn(g); // weathering: rain streaks and grime
@@ -601,6 +632,7 @@
       const m = new THREE.MeshStandardMaterial({ vertexColors: true, map, roughness: b.glass ? 0.15 : 0.8, metalness: b.glass ? 0.6 : 0.05, emissiveMap: em, emissive: em ? 0xffffff : 0x000000, emissiveIntensity: 0 });
       if (kind === "glass") withEnv(m, 0.9);
       else if (pane && !b.glass && ibl) { m.roughnessMap = pane; m.metalnessMap = pane; m.roughness = 0.9; m.metalness = 0.8; withEnv(m, 0.75); if (CELLS[kind]) interiorWindows(m, CELLS[kind]); }
+      if (ibl && RELIEF[kind]) { m.normalMap = RELIEF[kind](); m.normalScale.set(0.9, 0.9); } // desktop only: phones skip the extra texture fetch
       if (em) windowMats.push(m);
       return (matCache[k] = m);
     };
@@ -2002,7 +2034,7 @@
     sun.intensity = (sunUp ? 0.4 + dayK * 2.5 : 0.4) * (1 - rain * 0.6);
     sun.color.copy(sunUp ? K_.noon : K_.moon).lerp(K_.dusk, dusk * 0.7);
     // sky light: with image-based lighting on, the environment map supplies most of the ambient and the hemisphere light just fills in
-    hemi.intensity = ((0.35 + dayK * 0.65) * (1 - rain * 0.3)) * (ibl ? 0.55 : 1) + G.state.flash * 3;
+    hemi.intensity = ((0.35 + dayK * 0.65) * (1 - rain * 0.3)) * (ibl ? 0.55 : 1) + G.state.flash * (G.settings.calm ? 0.4 : 3);
     hemi.color.copy(hor).lerp(K_.white, 0.4); hemi.groundColor.set(n01 > 0.5 ? 0x2a1840 : 0x5a4e44);
     renderer.toneMappingExposure = 1.05 + n01 * 0.25;
     stars.material.opacity = n01 * (1 - rain);
@@ -2124,6 +2156,27 @@
   // Watches the real frame rate. If the game cannot hold ~45 fps it steps down: shadows re-render every 2nd frame,
   // then the resolution drops, then the shadow map halves. When there is headroom again it steps back up, and it
   // backs off for longer each time a step up turns out to be too much. Phone -> Settings can switch it off.
+  // ---------- graphics presets (Phone -> Settings) ----------
+  // LOW: no film look, 75% resolution, small shadows. MEDIUM: film look, 90% resolution. HIGH: the default.
+  // ULTRA: up to 2x resolution, 4K shadows, adaptive quality off. Applied lazily from the frame loop so a loaded save
+  // (whose settings arrive after init) gets its preset too.
+  let initPR = 1, initShadow = 2048, presetOn = null;
+  const PRESETS = { low: { pr: 0.75, sh: 0.5, post: false, auto: true }, med: { pr: 0.9, sh: 1, post: true, auto: true }, high: { pr: 1, sh: 1, post: true, auto: true }, ultra: { pr: 1.35, sh: 2, post: true, auto: false } };
+  // The frame loop only keeps the resolution / shadow size in step with the saved preset (so a loaded save gets it).
+  // The bloom and adaptive-quality switches change only when the player picks a preset, never behind their back.
+  function syncPreset() {
+    const id = (G.settings && G.settings.preset) || "high"; if (id === presetOn) return;
+    const first = presetOn === null; presetOn = id; if (first && id === "high") return;
+    const p = PRESETS[id] || PRESETS.high;
+    basePR = Math.min(id === "ultra" && !G.settings.mobile ? 2 : 1.5, initPR * p.pr); baseShadow = Math.round(initShadow * p.sh);
+    applyQuality(qLevel);
+  }
+  R.setPreset = (id) => {
+    if (id === "ultra" && G.settings.mobile) id = "low"; // phones never get ultra
+    const p = PRESETS[id] || PRESETS.high; G.settings.preset = id; syncPreset();
+    if (!G.settings.mobile && (G.settings.post !== false) !== p.post) R.setPost(p.post);
+    G.settings.autoQuality = p.auto; applyQuality(p.auto ? qLevel : 0);
+  };
   const QL = [{ pr: 1, sh: 1, every: 1 }, { pr: 1, sh: 1, every: 2 }, { pr: 0.82, sh: 1, every: 2 }, { pr: 0.68, sh: 0.5, every: 3 }];
   let qLevel = 0, qAcc = 0, qN = 0, qSq = 0, qHold = 4, qGood = 0, qNeed = 12, qLast = 0, qTrial = 0, qFps = 60;
   function applyQuality(l) {
@@ -2153,7 +2206,7 @@
   R.draw = function (time, opts = {}) {
     if (!warmedPlay && G.state.mode === "play") { warmedPlay = true; warmShaders(); } // again once the street is populated: people, parked cars, plates
     const dt = clamp(time - lastT, 0, 0.1); lastT = time; frameDt = dt;
-    autoQuality();
+    syncPreset(); autoQuality();
     const n01 = lighting(G.state.hour, time); lastN01 = n01;
     tagN = 0; tagPool.forEach((s) => (s.visible = false));
     updateCars(dt, n01, time);
@@ -2178,6 +2231,6 @@
     // screen-space overlays
     if (vgEl === undefined) { vgEl = document.getElementById("vignette"); flEl = document.getElementById("flash"); }
     if (vgEl) { const sp = P.car ? P.car.speed : Math.hypot(P.vx || 0, P.vy || 0), v = Math.round(clamp(0.55 + (sp - 380) / 600, 0.55, 1) * 50) / 50; if (v !== vgV) { vgV = v; vgEl.style.opacity = v; } }
-    if (flEl) { const v = Math.round((G.state.flash || 0) * 50) / 50; if (v !== flV) { flV = v; flEl.style.opacity = v; } }
+    if (flEl) { const v = Math.round((G.state.flash || 0) * (G.settings.calm ? 0.15 : 1) * 50) / 50; if (v !== flV) { flV = v; flEl.style.opacity = v; } }
   };
 })();
