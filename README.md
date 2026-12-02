@@ -250,7 +250,7 @@ Every suite plays the game in real Chrome (Playwright, `channel="chrome"`), prin
 - `python tests/campaign_test.py` builds all 100 missions and autoplays every one.
 - `python tests/ai_contacts_test.py` checks the AI contacts endpoint against a stub client, with no network and no API key.
 - `python tests/perf_test.py` checks the **frame-rate budget**. It plays fixed scenes (on foot and driving; day, night and night rain) over http so the real people load, then compares fps with `tests/perf_baseline.json`. It fails on a drop of more than 15%. `--update` saves a new baseline.
-- **CI:** `.github/workflows/tests.yml` runs on every push and pull request: a syntax check of every script, a check that `sw.js` lists every game script, then five browser suites in headless Chrome. GitHub's runners have no GPU, so frame-rate floors are scaled down there (`NB_FPS_SCALE`).
+- **CI:** `.github/workflows/tests.yml` runs on every push and pull request: a syntax check of every script, a check that `sw.js` lists every game script, the AI endpoint test and a boot smoke test (`tests/smoke_test.py`). GitHub's runners have no GPU and render far too slowly for the real-time gameplay suites, so run those locally before publishing. `NB_FPS_SCALE` still scales the frame-rate floors if you run the suites on a slow machine.
 
 ## 📱 iPhone / iPad (mobile version)
 
