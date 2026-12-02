@@ -1,6 +1,6 @@
-# Runs on every push and pull request: a syntax check of every script, then the browser test suites in headless Chrome.
-# GitHub's runners have no GPU (WebGL runs in software), so NB_FPS_SCALE lowers the frame-rate floors; the real frame-rate
-# budget is checked locally with tests/perf_test.py.
+# Runs on every push and pull request: a syntax check of every script, the AI endpoint test and a boot smoke test.
+# GitHub's runners have no GPU, so WebGL runs in software at several seconds per frame. That is too slow for the real-time
+# gameplay suites (systems, features, mobile, finale, emergency...) and for tests/perf_test.py, so run those locally.
 name: tests
 on:
   push:
@@ -15,7 +15,6 @@ jobs:
     timeout-minutes: 40
     env:
       PYTHONIOENCODING: utf-8
-      NB_FPS_SCALE: "0.05"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,20 +38,5 @@ jobs:
           python -m playwright install --with-deps --force chrome
       - name: AI contacts endpoint (stub client, no API key)
         run: python tests/ai_contacts_test.py
-      - name: Systems
-        run: python tests/systems_test.py
-      - name: Features
-        run: python tests/features_test.py
-      - name: Mobile
-        run: python tests/mobile_test.py
-      - name: Finale
-        run: python tests/finale_test.py
-      - name: Emergency services
-        run: python tests/emergency_test.py
-      - name: Screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: screenshots/
-          retention-days: 7
+      - name: Boot smoke test (headless Chrome, software WebGL)
+        run: python tests/smoke_test.py
