@@ -1,0 +1,36 @@
+# Realism layer on the real UK map (js/ukrealism.js): facades, ground grain, street lamps, night windows. Needs internet.
+import sys, time, pathlib, threading, functools, http.server, socketserver
+from playwright.sync_api import sync_playwright
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+class Q(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(ROOT)))
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+ok = total = 0
+def check(name, cond, info=""):
+    global ok, total
+    total += 1; ok += bool(cond); print(("PASS " if cond else "FAIL ") + name, info)
+with sync_playwright() as p:
+    b = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=default", "--ignore-gpu-blocklist"])
+    pg = b.new_page(viewport={"width": 1280, "height": 720})
+    errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+    shader = []; pg.on("console", lambda m: "THREE.WebGLProgram" in m.text and shader.append(m.text[:300]))
+    pg.goto(f"http://127.0.0.1:{srv.server_address[1]}/index.html?world=uk"); time.sleep(3); pg.click("text=NEW GAME"); time.sleep(2)
+    for i in range(40):
+        time.sleep(1); st = pg.evaluate("G.ukWorld.stats()")
+        if st["placed"] and st["busy"] == 0: break
+    time.sleep(2)
+    check("facade atlas on building material", pg.evaluate("G.ukRealism.facadePatched() && G.ukWorld.mats.bld.map.image.width === 1024"))
+    check("street lamps placed", pg.evaluate("G.ukRealism.lampTotal") > 200, pg.evaluate("G.ukRealism.lampTotal"))
+    check("ground grain shader on tiles", pg.evaluate("(() => { let n = 0; G.render.scene.traverse(o => { if (o.material && o.material.userData && o.material.userData.uk) n++; }); return n; })()") >= 9)
+    pg.evaluate("G.state.hour = 13"); time.sleep(5)
+    check("day: no night glow", pg.evaluate("G.ukRealism.uniforms.night.value") == 0)
+    fd = pg.evaluate("G.fps"); check("day fps >= 40", fd >= 40, fd)
+    pg.evaluate("G.state.hour = 23"); time.sleep(5)
+    check("night: windows and lamps glow", pg.evaluate("G.ukRealism.uniforms.night.value") > 0.8)
+    fn = pg.evaluate("G.fps"); check("night fps >= 40", fn >= 40, fn)
+    check("shaders compile", not shader, shader[:2])
+    check("no page errors", not errs and not pg.evaluate("G.lastError"), errs[:3])
+    b.close()
+srv.shutdown()
+print(f"{ok}/{total} checks passed"); sys.exit(0 if ok == total else 1)
