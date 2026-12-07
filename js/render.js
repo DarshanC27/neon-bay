@@ -1370,11 +1370,15 @@
     if (c.s.boat) return buildBoat(c);
     const s = c.s, L = s.w, Wd = s.h, ty = s.body || c.type, [bh, ch] = BODY[ty] || [7.5, 6]; // ty: body shape (emergency vehicles reuse van / pickup)
     const root = new THREE.Group(), tilt = new THREE.Group(); root.add(tilt);
-    const paint = crushable(withEnv(new THREE.MeshPhysicalMaterial({ color: c.color, metalness: 0.35, roughness: 0.42, clearcoat: 0.8, clearcoatRoughness: 0.08 }), 0.55), L, Wd);
+    const shell = carGeo(ty, L, Wd, bh, ch), S = shell.S, sporty = S.sporty;
+    // shut lines from the body's own pillars: front door from the A-pillar base back to the B-pillar (two-door cars: one long door),
+    // rear door back to the C-pillar, hood seam just ahead of the windscreen, boot seam behind the rear window (not on hatches)
+    const gz = shell.gz, twoDoor = sporty || ty === "muscle" || ty === "compact";
+    const panel = S.van ? null : { door: new THREE.Vector4(gz[3] - 0.6, twoDoor ? gz[0] + 1.2 : gz[4], twoDoor ? 1e4 : gz[0] + 1.2, S.top - 0.5), lid: new THREE.Vector3(gz[3] + 1.6, ty === "hatch" || ty === "suv" || ty === "pickup" ? 1e4 : gz[0] - 1.4, S.y0 + 2.2) };
+    const paint = crushable(withEnv(new THREE.MeshPhysicalMaterial({ color: c.color, metalness: 0.5, roughness: 0.34, clearcoat: 1, clearcoatRoughness: 0.05 }), 0.6), L, Wd, panel);
     const glass = carGlass, fG = new THREE.Group(), rG = new THREE.Group(), front = { push(m) { fG.add(m); } }, rear = { push(m) { rG.add(m); } };
     tilt.add(fG, rG);
     const add = (geo, mat, x, y, z, par = tilt) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; par.add(m); return m; };
-    const shell = carGeo(ty, L, Wd, bh, ch), S = shell.S, sporty = S.sporty;
     add(shell.body, paint, 0, 0, 0);
     const bumper = add(shell.trim, carTrim, 0, 0, 0); // dark sills, wheel wells and underside (squeezed by the crumple zones)
     if (ty === "van") add(shell.glass, glass, 0, 0, 0);
@@ -1405,7 +1409,8 @@
       if (ty === "sports" || ty === "super") { add(BX(3.2, 0.45, Wd * 0.86), paint, -L / 2 + 2.6, 3 + bh + 1.4, 0); for (const z of [-Wd / 4, Wd / 4]) add(BX(1.4, 1.6, 0.5), carTrim, -L / 2 + 2.8, 3 + bh + 0.5, z); }
       if (s.taxi) add(BX(5, 2.5, 8), new THREE.MeshStandardMaterial({ color: 0xffe066, emissive: 0xffd000, emissiveIntensity: 0.6 }), cx, 3 + bh + ch + 2, 0);
     }
-    const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4d6, emissiveIntensity: 0.4 });
+    // headlamp: a chrome reflector behind clear glass (mirror-like, picks up the sky), glowing when the lamps are on
+    const head = withEnv(new THREE.MeshStandardMaterial({ color: 0xc9d2da, metalness: 0.92, roughness: 0.1, emissive: 0xfff4d6, emissiveIntensity: 0.4 }), 1);
     const tail = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a1a, emissiveIntensity: 0.3 });
     // indicators: amber lamps at the four corners, one material per side so each side can flash on its own
     const blL = new THREE.MeshStandardMaterial({ color: 0x5a3500, emissive: 0xff9a00, emissiveIntensity: 0 }), blR = blL.clone();
@@ -1473,12 +1478,16 @@
   const lensGeo = new THREE.SphereGeometry(1, 16, 10), mirrorArmGeo = new THREE.BoxGeometry(0.8, 0.5, 1.4);
   const mirrorGeo = new THREE.SphereGeometry(1, 12, 8), plateGeo = new THREE.PlaneGeometry(6, 1.6), blinkGeo = new THREE.BoxGeometry(1, 1.3, 1.6);
   // crumple zones: the body shader pushes the front / rear / sides in by the car's crush depths, with a buckle so it looks bent, not scaled
-  function crushable(m, L, Wd) {
-    const u = { uCrush: { value: new THREE.Vector4() }, uHalf: { value: new THREE.Vector2(L / 2, Wd / 2) } };
+  function crushable(m, L, Wd, panel) {
+    // panel: door / lid shut lines and metallic flake in the paint (no extra draws): uDoor = (front door front x, B-pillar x,
+    // rear door back x, belt y), uLid = (hood line x, boot line x, sill top y); far-away values switch a line off
+    const u = { uCrush: { value: new THREE.Vector4() }, uHalf: { value: new THREE.Vector2(L / 2, Wd / 2) }, uDoor: { value: new THREE.Vector4(1e4, 1e4, 1e4, -1e4) }, uLid: { value: new THREE.Vector3(1e4, 1e4, 1e4) } };
+    if (panel) { u.uDoor.value.copy(panel.door); u.uLid.value.copy(panel.lid); }
     m.userData.crush = u.uCrush.value;
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = "uniform vec4 uCrush; uniform vec2 uHalf;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      sh.vertexShader = "uniform vec4 uCrush; uniform vec2 uHalf;\nvarying vec3 vOP; varying vec3 vON;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+        vOP = transformed; vON = objectNormal;
         { float f = smoothstep(uHalf.x - uCrush.x * 3.0 - 0.01, uHalf.x, transformed.x), r = smoothstep(uHalf.x - uCrush.y * 3.0 - 0.01, uHalf.x, -transformed.x);
           float wob = sin(transformed.z * 0.8 + transformed.y * 1.3);
           transformed.x += -uCrush.x * f + uCrush.y * r;
@@ -1486,8 +1495,22 @@
           float sl = smoothstep(uHalf.y - uCrush.z * 2.5 - 0.01, uHalf.y, -transformed.z), sr = smoothstep(uHalf.y - uCrush.w * 2.5 - 0.01, uHalf.y, transformed.z);
           float bulge = 0.65 + 0.35 * sin(transformed.x * 0.35 + transformed.y);
           transformed.z += (uCrush.z * sl - uCrush.w * sr) * bulge; }`);
+      sh.fragmentShader = "uniform vec2 uHalf; uniform vec4 uDoor; uniform vec3 uLid;\nvarying vec3 vOP; varying vec3 vON;\n"
+        + "float cLine(float d) { float w = max(0.05, fwidth(d) * 0.9); return 1.0 - smoothstep(w * 0.4, w, abs(d)); }\n"
+        + "vec3 cHash(vec3 p) { p = fract(p * vec3(443.897, 441.423, 437.195)); p += dot(p, p.yxz + 19.19); return fract((p.xxy + p.yxx) * p.zyx); }\n"
+        + sh.fragmentShader
+          .replace("#include <color_fragment>", `#include <color_fragment>
+          { // shut lines: doors on the sides between sill and belt, hood and boot across the top
+            float sideK = step(0.55, abs(vON.z)) * step(uLid.z, vOP.y) * step(vOP.y, uDoor.w);
+            float topK = step(0.5, vON.y) * step(abs(vOP.z), uHalf.y * 0.82);
+            float pl = sideK * max(cLine(vOP.x - uDoor.x), max(cLine(vOP.x - uDoor.y), cLine(vOP.x - uDoor.z)));
+            pl = max(pl, topK * max(cLine(vOP.x - uLid.x), cLine(vOP.x - uLid.y)));
+            diffuseColor.rgb *= 1.0 - 0.8 * pl; }`)
+          .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          { // metallic flake: tiny facets tilt the base coat's normal; the clear coat on top stays glassy smooth
+            vec3 fl = cHash(floor(vOP * 16.0)) - 0.5; normal = normalize(normal + fl * 0.035); }`);
     };
-    m.customProgramCacheKey = () => "crush";
+    m.customProgramCacheKey = () => "crush2";
     return m;
   }
   let tyreMat;
@@ -1773,7 +1796,7 @@
     geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(all); geo.computeVertexNormals();
     const part = (list) => { const g = new THREE.BufferGeometry(); for (const k of ["position", "normal", "uv"]) g.setAttribute(k, geo.attributes[k]); g.setIndex(list); g.computeBoundingSphere(); return g; };
-    return (carGeoCache[key] = { S, body: part(idx.paint), glass: part(idx.glass), trim: part(idx.trim) });
+    return (carGeoCache[key] = { S, gz, roof, body: part(idx.paint), glass: part(idx.glass), trim: part(idx.trim) });
   }
   function carShared() {
     carGlass = withEnv(new THREE.MeshStandardMaterial({ color: 0x0e151d, metalness: 0.9, roughness: 0.06 }), 1.4);
