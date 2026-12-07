@@ -392,6 +392,7 @@
   }
   let chunkGeo;
   function updateGround(all) {
+    if (G.UK) return;
     const cx = camera.position.x, cz = camera.position.z, HI = 2300, DROP = 3400;
     const rectD = (k) => { const x = (k % GCN) * GCH, y = Math.floor(k / GCN) * GCH; return Math.hypot(Math.max(x - cx, 0, cx - x - GCH), Math.max(y - cz, 0, cz - y - GCH)); };
     for (const [k, c] of gChunks) if (rectD(k) > DROP) { scene.remove(c.mesh); c.tex.dispose(); c.mesh.material.dispose(); groundMats.splice(groundMats.indexOf(c.mesh.material), 1); envMats.delete(c.mesh.material); gChunks.delete(k); }
@@ -412,7 +413,7 @@
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.anisotropy = 4;
     groundMat = groundMaterial(tex);
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(W.SIZE, W.SIZE), groundMat);
-    ground.rotation.x = -Math.PI / 2; ground.position.set(W.SIZE / 2, -0.5, W.SIZE / 2); ground.receiveShadow = true; scene.add(ground);
+    ground.rotation.x = -Math.PI / 2; ground.position.set(W.SIZE / 2, -0.5, W.SIZE / 2); ground.receiveShadow = true; scene.add(ground); ground.visible = !G.UK; // the real UK map draws its own ground
     seaTex = canvasTex(256, 256, (g) => { g.fillStyle = "#808080"; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.25})`; g.beginPath(); g.ellipse(Math.random() * 256, Math.random() * 256, rand(4, 14), rand(1, 3), 0, 0, TAU); g.fill(); } }, false);
     seaTex.repeat.set(140, 140);
     seaMat = new THREE.MeshStandardMaterial({ color: 0x115f8e, roughness: 0.18, metalness: 0.35, bumpMap: seaTex, bumpScale: 1.2 });
@@ -431,6 +432,7 @@
   let staticT = 0;
   function updateStatics(dt) {
     staticT -= dt; if (staticT > 0) return; staticT = 0.2;
+    if (G.UK) { for (const gr of statics.values()) gr.visible = false; return; } // the made-up city stays hidden on the real UK map
     const cx = camera.position.x, cz = camera.position.z, lim = Math.max(2600 * QL[qLevel].view, scene.fog.far) + 400 + camera.position.y * 0.5; // the lowest quality steps draw a shorter way out
     for (const gr of statics.values()) {
       const [x, y] = gr.userData.rect, want = Math.hypot(Math.max(x - cx, 0, cx - x - GCH), Math.max(y - cz, 0, cz - y - GCH)) < lim, u = gr.userData;

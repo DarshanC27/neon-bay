@@ -37,7 +37,8 @@
       if (W.top3(s) <= z + 6) continue;
       if (s.tree && z > 40) continue;
       let px, py, inside;
-      if (s.kind === "rect") { px = clamp(e.x, s.x, s.x + s.w); py = clamp(e.y, s.y, s.y + s.h); inside = e.x > s.x && e.x < s.x + s.w && e.y > s.y && e.y < s.y + s.h; }
+      if (s.kind === "seg") { [px, py] = G.segClosest(e.x, e.y, s); inside = false; } // a real building wall (UK map)
+      else if (s.kind === "rect") { px = clamp(e.x, s.x, s.x + s.w); py = clamp(e.y, s.y, s.y + s.h); inside = e.x > s.x && e.x < s.x + s.w && e.y > s.y && e.y < s.y + s.h; }
       else { const d = dist(e.x, e.y, s.x, s.y) || 1; px = s.x + ((e.x - s.x) / d) * s.r; py = s.y + ((e.y - s.y) / d) * s.r; inside = d < s.r; }
       let dx = e.x - px, dy = e.y - py, d = Math.hypot(dx, dy);
       if (!inside && d >= r) continue;

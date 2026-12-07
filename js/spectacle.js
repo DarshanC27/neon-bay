@@ -12,7 +12,7 @@
   const dark = () => G.render.darkness(G.state.hour) / 0.68;
 
   S.init = function () {
-    scene = G.render.scene; if (!scene) return;
+    scene = G.render.scene; if (!scene || G.UK) return; // Neon Bay's landmarks are not on the real UK map
     fwLight = new THREE.PointLight(0xffffff, 0, 1400, 1.4); scene.add(fwLight);
     buildWheel(); buildBlimp(); buildGulls(); buildBoats(); buildBalloons(); buildSearchlights(); buildBillboards(); buildPlane();
     ready = true;

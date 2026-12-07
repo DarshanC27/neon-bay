@@ -1,0 +1,39 @@
+# Real UK as the Neon Bay map
+
+Goal: the real United Kingdom (OpenStreetMap roads, buildings, parks and water) replaces the made-up grid map
+in the main game (`index.html`). All gameplay stays: heroes, cars, police, missions, jobs, phone, saves,
+multiplayer. `earth.html` was the prototype; its streamer moves into the game and the grid city is retired.
+
+Realism target: a modern open-world look and believable cars. A browser game on built-in laptop graphics can move
+a long way towards that, but it has to hold 60 fps, so detail comes from textures, lighting and shaders before
+geometry.
+
+## Facts the design rests on
+
+- Game units: about 6 units per metre (a car is ~30 units long; HUD km/h = units/s x 0.6). The UK at 6 u/m is
+  ~6 million units across, too large for GPU float precision, so the world **recentres** under the player.
+- The sim uses (x, y, z) with z up; three.js uses (X = x, Y = z, Z = y). OSM local frame: x east, z south, metres.
+- The game is **flat**: `W.groundAt` returns 0 except on top of solids. Terrain comes later (stage 7).
+- Traffic, police and GPS assume an **axis-aligned grid** of junction nodes (`W.nodes`, lanes found with
+  `Math.sign(dx)`). Real roads are polylines at any angle, so they need a polyline road graph and lane follower.
+- `earth/osm_world.js` + `earth/osm_worker.js` use only core three.js APIs that r159 has, and the worker returns
+  plain arrays, so they port into the global-script game with small changes.
+
+World API the rest of the game uses (count of uses outside `world.js`): places 20, nodes 19, nearestNode 19,
+groundAt 18, SIZE 14, pointBlocked 12, buildings 12, randomLanePoint 10, tokens 9, pois 9, N 8, ramps 7,
+districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller ones.
+
+## Stages (each one playable, tested and published; the UK runs behind `?world=uk` until stage 6)
+
+1. **UK streamer in the game.** Port the OSM streamer as a global script in game units; spawn on a real road in
+   central London; walk and drive on flat ground; building walls block; recentring shifts every entity.
+2. **Road graph + traffic.** Junction graph from OSM road lines (shared vertices), left-hand lanes, one-ways;
+   `nearestNode` / `nodePath` / `route` / `lanePointNear` / `randomLanePoint` on it; traffic and police follow
+   polylines; traffic lights at real junctions.
+3. **Places.** Real hospitals, police stations, fuel, car parks from OSM; the game's shops, safehouse and dealer
+   placed at real spots near the start; `cityAt` / `districtAt` from real place names.
+4. **Map and GPS.** Minimap and full map drawn from the real roads; waypoints route along them.
+5. **Missions, jobs, races, multiplayer** re-anchored to UK places (shared lat/lon so players meet).
+6. **Switch over.** UK becomes the default map; the grid city and its assets are removed.
+7. **Terrain.** Real heights for cars, people, physics and camera.
+8. **Realism passes.** Facades by building type, street furniture, car bodies and paint, lighting.
