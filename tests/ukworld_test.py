@@ -45,7 +45,7 @@ with sync_playwright() as p:
     time.sleep(6)
     TRJS = """(() => { const W = G.world, cars = G.cars.filter(c => c.driver === 'ai' && !c.wrecked); let moving = 0, left = 0, judged = 0, off = 0, inWall = 0;
         for (const c of cars) { if (c.speed > 20) moving++; if (W.pointBlocked(c.x, c.y)) inWall++;
-          const f = W.nodes[c.ai.from], t = W.nodes[c.ai.to]; if (!f || !t || !(f.lw > 0)) continue; const ex = t.x - f.x, ey = t.y - f.y, l = Math.hypot(ex, ey);
+          const f = W.nodes[c.ai.from], t = W.nodes[c.ai.to]; if (!f || !t || !(Math.min(f.lw, t.lw) > 0) || !t.nb.includes(f.id)) continue; /* one-way streets are driven down the middle */ const ex = t.x - f.x, ey = t.y - f.y, l = Math.hypot(ex, ey);
           const al = ((c.x - f.x) * ex + (c.y - f.y) * ey) / l; // judge mid-road only: near a junction cars are turning
           if (l < 120 || c.ai.rev > 0 || al < 70 || al > l - 70) continue; const side = (ex * (c.y - f.y) - ey * (c.x - f.x)) / l, head = (Math.cos(c.a) * ex + Math.sin(c.a) * ey) / l;
           if (Math.abs(side) > 60 || head < 0.9) { off++; continue; } judged++; if (side < -2) left++; }
@@ -90,6 +90,10 @@ with sync_playwright() as p:
     check("teleport keeps the real place", abs(ll2["lat"] - ll["lat"]) < 0.01 and abs(ll2["lon"] - ll["lon"]) < 0.01, ll2)
     time.sleep(4); st2 = pg.evaluate("G.ukWorld.stats()"); check("tiles rebuilt after teleport", st2["tiles"] >= 9 and st2["placed"], st2)
     fps = pg.evaluate("G.fps"); check("fps >= 40", fps >= 40, fps)
+    # a recentre (every ~3 km of travel) must keep the loaded map: it is a shift, not a teleport
+    before = pg.evaluate("G.ukWorld.stats()"); pg.evaluate("G.ukWorld._shift(18000, -6000)"); time.sleep(1.5)
+    after = pg.evaluate("G.ukWorld.stats()")
+    check("recentring keeps the loaded map (no re-anchor and reload every 3 km)", after["anchors"] == before["anchors"] and after["tiles"] >= before["tiles"] - 1, [before, after])
     check("no page errors", not errs and not pg.evaluate("G.lastError"), errs[:3])
     b.close()
 srv.shutdown()

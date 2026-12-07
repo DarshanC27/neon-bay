@@ -111,6 +111,11 @@
     if (c) s.c = { t: c.type, col: c.color, x: r1(c.x), y: r1(c.y), z: r1(c.z), a: r3(c.a), vx: r1(c.vx), vy: r1(c.vy), vz: r1(c.vz), vF: r1(c.vF || 0), st: r3(c.ctrl.s), br: c.braking ? 1 : 0, si: c.siren ? 1 : 0, bo: c.ctrl.boost ? 1 : 0, w: c.wrecked ? 1 : 0 };
     if (P.ride) { s.rd = P.ride.id; s.m = "sit"; }
     s.mic = V.talking() ? 1 : 0; s.t = Math.round(serverNow());
+    if (G.UK) { // real UK map: send positions in the shared London frame (js/ukworld.js toShared)
+      const sh = (x, y) => { const q = G.ukWorld.toShared(x, y); return [r1(q.x), r1(q.y)]; };
+      [s.x, s.y] = sh(P.x, P.y); if (s.c) [s.c.x, s.c.y] = sh(c.x, c.y); if (s.sw) [s.sw[0], s.sw[1]] = sh(P.swing.x, P.swing.y);
+      s.uk = 1;
+    }
     send({ type: "state", s });
   }
   function sendEnv() { if (N.on && N.host === N.id && G.state.started) send({ type: "env", data: { h: G.state.hour, r: G.weather.target, w: G.weather.rain } }); }
@@ -191,6 +196,12 @@
       p.vis = !!o && G.state.started;
       if (!o) { p.car = null; continue; }
       const s = blend(o);
+      if (!!s.uk !== !!G.UK) { p.vis = false; p.car = null; continue; } // on the other map (grid city vs real UK)
+      if (G.UK) { // shared London frame -> this player's local frame
+        const lo = (x, y) => G.ukWorld.fromShared(x, y), q = lo(s.x, s.y); s.x = q.x; s.y = q.y;
+        if (s.c) { s.c = Object.assign({}, s.c); const qc = lo(s.c.x, s.c.y); s.c.x = qc.x; s.c.y = qc.y; }
+        if (s.sw) { const qs = lo(s.sw[0], s.sw[1]); s.sw = [qs.x, qs.y, s.sw[2]]; }
+      }
       p.s = s; p.hero = G.heroes.LIST[s.h] ? s.h : "kai"; p.hp = s.hp; p.talk = Math.max(p.talk - dt, s.mic ? 0.3 : 0);
       // gentle error smoothing on top of interpolation hides the small pop when extrapolation is corrected
       const snapNow = Math.hypot(s.x - p.x, s.y - p.y) > 150 || !p.seen; p.seen = true;
