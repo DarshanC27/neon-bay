@@ -213,6 +213,7 @@
   }
   R.setPost = (on) => { G.settings.post = on; if (on && !post) { buildPost(); if (post) applyQuality(qLevel); } else if (!on && post) { post.sceneRT.dispose(); post = null; } };
   R.postFx = () => post; // tests and the quality ladder
+  R.mergeParts = mergeParts; // other modules bake their fixed parts into one draw too
   R.size = () => [Wd, Hd];
   R.screenToWorld = (sx, sy) => [cam.x, cam.y];
 
