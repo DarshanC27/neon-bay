@@ -268,6 +268,7 @@
       if (!atlas) { makeAtlas(); makeDetail(); makeLamps(); makeProps(); }
       const mats = G.ukWorld && G.ukWorld.mats; if (mats && !patched) { patched = true; patchBuildings(mats.bld); }
       const ground = t.group.children[0]; if (ground && ground.material && ground.material.map) patchGround(ground.material);
+      if (G.ukLandmarks) G.ukLandmarks.tile(t, r); // real landmark models replace the map's blocks (js/uklandmarks.js)
       const hit = wallGrid(r), nearJ = junctions(r);
       const kg = kerbsFor(r, nearJ); if (kg) { const k = new THREE.Mesh(kg, props.kerbMat); k.receiveShadow = true; t.group.add(k); UR.kerbTris += kg.attributes.position.count / 3; }
       const pp = propsFor(r, hit); UR.props.shelter += instanced(props.shelter, props.mat, pp.shelter, t.group); UR.props.phone += instanced(props.phone, props.mat, pp.phone, t.group); UR.props.post += instanced(props.post, props.mat, pp.post, t.group);
@@ -279,7 +280,7 @@
       pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pools.add(pool); pool.addEventListener("removed", () => pools.delete(pool));
       t.group.add(poles, heads, pool); UR.lampTotal += n;
     },
-    lampTotal: 0, kerbTris: 0, props: { shelter: 0, phone: 0, post: 0 }, facadePatched: () => patched,
+    lampTotal: 0, kerbTris: 0, props: { shelter: 0, phone: 0, post: 0 }, facadePatched: () => patched, colored,
   });
   // night / wet levels follow the game's clock and weather
   (function tick() {
