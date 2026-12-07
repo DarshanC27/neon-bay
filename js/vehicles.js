@@ -318,10 +318,11 @@
         if (z > 0 && s.height < z * 0.55 && !s.water) continue; // flying over it
         const cx = e.x + ox, cy = e.y + oy;
         let px, py;
-        if (s.kind === "rect") { px = clamp(cx, s.x, s.x + s.w); py = clamp(cy, s.y, s.y + s.h); }
+        if (s.kind === "seg") [px, py] = G.segClosest(cx, cy, s); // a real building wall (UK map): push off its nearest point
+        else if (s.kind === "rect") { px = clamp(cx, s.x, s.x + s.w); py = clamp(cy, s.y, s.y + s.h); }
         else { const d = dist(cx, cy, s.x, s.y) || 1; px = s.x + ((cx - s.x) / d) * s.r; py = s.y + ((cy - s.y) / d) * s.r; }
         let dx = cx - px, dy = cy - py, d = Math.hypot(dx, dy);
-        const inside = s.kind === "rect" ? cx > s.x && cx < s.x + s.w && cy > s.y && cy < s.y + s.h : dist(cx, cy, s.x, s.y) < s.r;
+        const inside = s.kind === "seg" ? false : s.kind === "rect" ? cx > s.x && cx < s.x + s.w && cy > s.y && cy < s.y + s.h : dist(cx, cy, s.x, s.y) < s.r;
         if (!inside && d >= r) continue;
         if (inside || d < 0.001) { // pushed fully inside: escape along shortest axis
           if (s.kind === "rect") {

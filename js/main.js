@@ -300,8 +300,9 @@
       G.property.update(dt); G.agents.light();
       if (G.net) G.net.update(dt);
       updateCamera(dt, attract);
+      if (G.ukWorld) G.ukWorld.update();
       G.audio.update(dt);
-      const markers = attract ? [] : [...G.missions.markers(), ...G.missions.shops()];
+      const markers = attract || G.UK ? [] : [...G.missions.markers(), ...G.missions.shops()]; // the real UK map gets its places in stage 3
       G.spectacle.update(dt, G.time);
       G.render.draw(G.time, { markers });
       if (S.started) G.campaign.updateUI();
@@ -317,6 +318,7 @@
   // ---------- boot ----------
   G.boot = function () {
     G.render.init(document.getElementById("game"));
+    if (G.ukWorld) G.ukWorld.init(); // ?world=uk: the real UK map (stage 1)
     G.ui.init(); G.campaign.init(); G.spectacle.init(); G.finale.init(); G.controls.init(); G.agents.init(); G.property.init(); if (G.net) G.net.init();
     G.state.hour = 20.5;
     P.x = 40 * 64; P.y = 40 * 64;

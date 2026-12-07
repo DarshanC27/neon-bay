@@ -112,12 +112,12 @@ async function terrain(z, x, y) {
 }
 
 self.onmessage = async (ev) => {
-  const { id, z, x, y, k, texSize, detail } = ev.data;
+  const { id, z, x, y, k, texSize, detail, flat } = ev.data; // flat: skip the terrain (the main game's world is level for now)
   try {
     if (!VECTOR_URL) { const tj = await (await fetch("https://tiles.openfreemap.org/planet")).json(); VECTOR_URL = tj.tiles[0]; }
     const [vbuf, dem] = await Promise.all([
       fetch(VECTOR_URL.replace("{z}", z).replace("{x}", x).replace("{y}", y)).then((r) => (r.ok ? r.arrayBuffer() : null)),
-      terrain(z, x, y),
+      flat ? null : terrain(z, x, y),
     ]);
     const T = C * k / Math.pow(2, z); // tile size in metres
     const layers = vbuf ? decodeTile(vbuf) : {};

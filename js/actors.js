@@ -301,6 +301,7 @@
   // ---------------- spawning ----------------
   G.copTarget = () => [0, 1, 2, 3, 5, 6][WANT.stars];
   G.manageSpawns = function () {
+    if (G.UK) return; // the real UK map has no traffic or pedestrians until the road graph lands (stage 2)
     const tgt = P.car || P;
     // despawn far stuff
     for (const c of G.cars) {
@@ -344,6 +345,7 @@
     }
   };
   G.populateInitial = function () {
+    if (G.UK) return;
     const tgt = P.car || P;
     for (let i = 0; i < 60; i++) {
       const [pbx, pby] = blockOfPoint(tgt.x, tgt.y), bx = pbx + randi(-2, 2), by = pby + randi(-2, 2);
