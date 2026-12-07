@@ -602,6 +602,16 @@
       canvasTex(128, 64, (g) => { g.fillStyle = "#000"; g.fillRect(0, 0, 128, 64); g.fillStyle = "#ffb85a"; g.fillRect(18, 20, 24, 20); if (lit() < 0.6) g.fillRect(82, 20, 24, 20); }),
       paneMap(128, 64, [[18, 20, 24, 20], [82, 20, 24, 20]]),
     ];
+    if (kind === "shop") { // street-level shopfronts: 3 bays a repeat (big framed windows, a glass door in the middle one), sign band on top, kick plate below
+      const bays = [0, 1, 2].map((i) => [Math.round(i * 42.67) + 4, 8, 35, 21]);
+      return [
+        dirty(128, 32, (g) => { g.fillStyle = "#f2f0ec"; g.fillRect(0, 0, 128, 32); g.fillStyle = "#2a2c30"; g.fillRect(0, 0, 128, 6); // frames + sign band
+          for (const [x, y, w, h] of bays) { g.fillStyle = "#56616e"; g.fillRect(x, y, w, h); g.fillStyle = "#e9e7e2"; g.fillRect(x + w / 2 - 0.5, y, 1.5, h); g.fillRect(x, y + 7, w, 1); }
+          g.fillStyle = "#3d4650"; g.fillRect(bays[1][0] + 11, 8, 13, 24); g.fillStyle = "#9a9aa0"; g.fillRect(0, 30, 128, 2); }),
+        canvasTex(128, 32, (g) => { g.fillStyle = "#000"; g.fillRect(0, 0, 128, 32); bays.forEach(([x, y, w, h], i) => { if (lit() < 0.75) { g.fillStyle = i === 1 ? "#b8935e" : "#c2a47a"; g.fillRect(x, y + 8, w, h - 8); } }); }),
+        paneMap(128, 32, bays.map(([x, y, w, h]) => [x, y + 8, w, h - 8])),
+      ];
+    }
     if (kind === "ware") return [dirty(64, 64, (g) => { g.fillStyle = "#ffffff"; g.fillRect(0, 0, 64, 64); for (let x = 0; x < 64; x += 8) { g.fillStyle = "#d4d4d4"; g.fillRect(x, 0, 3, 64); } g.fillStyle = "#bdbdbd"; g.fillRect(0, 60, 64, 4); }), null];
     return [null, null];
   }
@@ -610,7 +620,7 @@
   // so facades have real depth that shifts with the camera instead of flat painted windows. The room shows through
   // the glass where it is not mirroring the sky (Fresnel), is dim by day, and is lit by the window glow at night.
   const roomLightU = { value: 0.3 };
-  const CELLS = { tower: [4, 4], house: [2, 1], brick: [3, 2], adobe: [2, 1] };
+  const CELLS = { tower: [4, 4], house: [2, 1], brick: [3, 2], adobe: [2, 1], shop: [3, 1] };
   function interiorWindows(m, cells) {
     const cu = { value: new THREE.Vector2(cells[0], cells[1]) };
     m.onBeforeCompile = (sh) => {
@@ -648,7 +658,7 @@
   }
   const roofTex = canvasTex(128, 128, (g) => { g.fillStyle = "#ffffff"; g.fillRect(0, 0, 128, 128); speck(g, 128, ["#cfcfcf", "#e6e6e6", "#b9b9b9"], 500, 2); g.strokeStyle = "rgba(0,0,0,0.12)"; g.lineWidth = 2; g.strokeRect(4, 4, 120, 120); });
   function buildCity() {
-    const F = { tower: facade("tower"), house: facade("house"), ware: facade("ware"), glass: facade("glass"), brick: facade("brick"), adobe: facade("adobe") };
+    const F = { tower: facade("tower"), house: facade("house"), ware: facade("ware"), glass: facade("glass"), brick: facade("brick"), adobe: facade("adobe"), shop: facade("shop") };
     const matCache = {};
     // Every building has its own wall and roof colour. Those are painted into the vertex colours of the merged chunk
     // mesh, so all the towers of a chunk share one material (one draw call) instead of one per colour.
@@ -695,6 +705,10 @@
       if (!b.container && !b.adobe && H > 50 && kind !== "ware") { // first-floor ledge / shop canopy line: breaks the plain box
         const lc = tintOf(G.shade(b.color, 0.6)), lh = 22;
         for (const [w, d, x, z] of [[b.w + 3, 2.5, cx, b.y - 0.2], [b.w + 3, 2.5, cx, b.y + b.h + 0.2], [2.5, b.h + 3, b.x - 0.2, cz], [2.5, b.h + 3, b.x + b.w + 0.2, cz]]) { const p = new THREE.Mesh(new THREE.BoxGeometry(w, 1.6, d), trimMat); p.position.set(x, lh, z); p.userData.tint = lc; p.receiveShadow = true; SG.add(p); }
+      }
+      if ((kind === "tower" || kind === "glass") && !b.container && !b.poi && H > 50) { // a street-level storey of shopfronts instead of office windows down to the pavement
+        const rr = mulberry32(b.seed + 77), frame = ["#9aa0a8", "#c4beb2", "#b09878", "#ecebe6", "#8fa39a"][Math.floor(rr() * 5)]; // the tint multiplies the whole texture (glass too), so keep it light;
+        const shop = new THREE.Mesh(boxUV(b.w + 1.2, 22, b.h + 1.2, 120, 22), wallMat({}, "shop")); shop.position.set(cx, 11, cz); shop.receiveShadow = true; shop.userData.tint = tintOf(frame); SG.add(shop);
       }
       if (!b.container && H > 60) { // parapet ledge
         const lc = tintOf(G.shade(b.color, 0.7)); // (THREE.Color reads "rgb(r,g,b)")
