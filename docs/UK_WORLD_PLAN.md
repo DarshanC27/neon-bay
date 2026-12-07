@@ -39,6 +39,11 @@ districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller o
    map. Road ends across tile seams and simplified junctions are joined (93% of the loaded network reachable).
 4. **Map and GPS.** Minimap and full map drawn from the real roads; waypoints route along them.
 5. **Missions, jobs, races, multiplayer** re-anchored to UK places (shared lat/lon so players meet).
+   *Status 2026-12-07 (5a):* all 100 campaign missions build on real streets (rooftop, swing and stunt steps become
+   street ones there), the ten mission givers stand at real London spots, three street races are made from the real
+   roads near the player (named after the street; a leg with no road route drops the race), and mission targets
+   move with the map when it recentres. The road network now labels its connected pieces, so a route search between
+   two of them fails at once. Multiplayer (5b: lat/lon in both transports) is next.
 6. **Switch over.** UK becomes the default map; the grid city and its assets are removed.
 7. **Terrain.** Real heights for cars, people, physics and camera.
 8. **Realism passes.** Facades by building type, street furniture, car bodies and paint, lighting.

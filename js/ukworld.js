@@ -133,6 +133,11 @@
   };
   // Neon Bay's fixed places (crib, shops, hospital...) are moved off the map until stage 3 places them at real spots
   for (const k in W.pois) { W.pois[k].x = -1e7; W.pois[k].y = -1e7; } // until placePlaces() runs on the real map
+  // grid-city features with no real-map spot yet: collectibles and stunt ramps go off the map (their found flags stay,
+  // so saves are unchanged), and helipads / marinas are empty so the heli and boat jobs don't offer themselves
+  for (const t of W.tokens || []) { t.x = -1e7; t.y = -1e7; }
+  for (const r of W.ramps || []) { r.x = -1e7; r.y = -1e7; }
+  W.helipads = {}; W.marinas = {};
 
   // ---------- places (stage 3): the game's spots at real London addresses, services from the real map ----------
   // Fictional businesses keep their game names but stand at real places near the start. The hospital and police
@@ -144,6 +149,10 @@
     depot: [51.5030, -0.0830], hospital: [51.4988, -0.1186], police: [51.5095, -0.1250], burger: [51.5104, -0.1290],
   };
   const JOBS = { bank: [51.5141, -0.0889], casino: [51.5110, -0.1300], hideout: [51.5085, -0.0590] };
+  // the ten campaign chapters' mission givers (js/campaign.js reads W.places.hub0..hub9 on the real map)
+  const HUBS = [[51.5155, -0.1415], [51.5210, -0.1050], [51.5070, -0.0750], [51.4850, -0.1230], [51.4990, -0.1330],
+    [51.5250, -0.1340], [51.5020, -0.0990], [51.5175, -0.1110], [51.4990, -0.0600], [51.5145, -0.0985]];
+  HUBS.forEach((h, i) => (JOBS["hub" + i] = h));
   const REAL = { hospital: (q) => q.c === "hospital" && /hospital/i.test(q.n), police: (q) => q.c === "police" };
   const placeLL = {}, snapped = {};
   for (const k in SPOTS) placeLL[k] = { lat: SPOTS[k][0], lon: SPOTS[k][1] };
@@ -151,6 +160,7 @@
   W.places = W.places || {};
   for (const k in JOBS) W.places[k] = W.places[k] || { x: -1e7, y: -1e7 };
   W.places.getaway = W.places.getaway || { x: -1e7, y: -1e7 };
+  W.raceRoutes = []; // made from the real roads once they load (makeRaces)
   const fromLatLon = (lat, lon) => ({ x: OX + (lonToU(lon) - ou) * scale * S, y: OY + (latToV(lat) - ov) * scale * S });
   function kerbSpot(x, y) { // the pavement beside the nearest loaded road, or null when no road is loaded there yet
     const rd = nearestRoadNear(x, y, 600); if (!rd) return null;
@@ -170,21 +180,23 @@
     }
     return best;
   }
-  function placePlaces() {
-    const tgt = P.car || P;
-    for (const k in REAL) { // nearest real hospital / police station on the loaded map
+  function placePlaces(budget = Infinity, tried = null) { // true = out of budget with places still to try (each is tried once per `tried` set)
+    const tgt = P.car || P; let left = budget, more = false;
+    if (!tried || !tried.size) for (const k in REAL) { // nearest real hospital / police station on the loaded map (once per pass)
       let best = null, bd = Infinity;
       for (const t of tiles.values()) { if (!t.ready) continue; const gx = t.group.position.x, gy = t.group.position.z;
-        for (const q of t.pois) if (REAL[k](q)) { const x = gx + q.x * S, y = gy + q.z * S, d = Math.hypot(x - tgt.x, y - tgt.y); if (d < bd) { bd = d; best = { x, y, n: q.n }; } } }
+        if (!t.rp) t.rp = {}; if (!t.rp[k]) t.rp[k] = t.pois.filter(REAL[k]); // filtered once per tile: scanning every POI each time took ~10 ms
+        for (const q of t.rp[k]) { const x = gx + q.x * S, y = gy + q.z * S, d = Math.hypot(x - tgt.x, y - tgt.y); if (d < bd) { bd = d; best = { x, y, n: q.n }; } } }
       if (best && (!W.pois[k].real || W.pois[k].real !== best.n)) { placeLL[k] = UKW.toLatLon(best.x, best.y); delete snapped[k]; W.pois[k].real = best.n; if (best.n) W.pois[k].name = best.n.toUpperCase(); }
     }
     for (const k in placeLL) {
       const ll = snapped[k] || placeLL[k], pt = fromLatLon(ll.lat, ll.lon);
-      if (!snapped[k]) { const ks = kerbSpot(pt.x, pt.y); if (ks) { pt.x = ks.x; pt.y = ks.y; snapped[k] = UKW.toLatLon(ks.x, ks.y); } }
+      if (!snapped[k] && !(tried && tried.has(k))) { if (left <= 0) more = true; else { left--; if (tried) tried.add(k); const ks = kerbSpot(pt.x, pt.y); if (ks) { pt.x = ks.x; pt.y = ks.y; snapped[k] = UKW.toLatLon(ks.x, ks.y); } } }
       const o = W.pois[k] || W.places[k]; if (o) { o.x = pt.x; o.y = pt.y; o.uk = true; } // uk: shown on the real-map minimap (js/ui.js)
     }
     const bk = W.places.bank; // the getaway car waits on the road nearest the bank
     if (bk && RN.length) { const lp = lanePointIn(bk.x, bk.y, 60, 500, 60); if (lp) { Object.assign(W.places.getaway, { x: lp.x, y: lp.y, a: lp.a, uk: true }); } }
+    return more;
   }
 
   // ---------- streaming, placing the player, recentring ----------
@@ -195,19 +207,63 @@
     mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
     for (const n of RN) mv(n); rgHash();
     for (const c of G.cars) if (c.ai && c.ai.path) c.ai.path = null; // police / ambulance routes are re-planned
+    const seen = new Set([P, ...G.cars, ...G.peds, G.state.waypoint]); // already moved above
+    shiftTree(G.missions && G.missions.active, dx, dy, seen, 0); shiftTree(W.raceRoutes, dx, dy, seen, 0);
     rehash(); placePlaces(); if (G.render.snapCamera) G.render.snapCamera();
   }
+
+  // every {x, y} point inside an active mission / job / race (targets, checkpoints, drop-offs...) moves with the world
+  function shiftTree(o, dx, dy, seen, depth) {
+    if (!o || typeof o !== "object" || seen.has(o) || depth > 7 || o instanceof Node || o.isObject3D) return;
+    seen.add(o);
+    if (G.Car && o instanceof G.Car) return;
+    if (Array.isArray(o)) { for (const v of o) shiftTree(v, dx, dy, seen, depth + 1); return; }
+    if (typeof o.x === "number" && typeof o.y === "number") { o.x += dx; o.y += dy; }
+    for (const k in o) { const v = o[k]; if (v && typeof v === "object") shiftTree(v, dx, dy, seen, depth + 1); }
+  }
+
+  // ---------- street races on real roads (stage 5): three routes from the streets around the player ----------
+  function* makeRaces() { // a generator: each route search gets its own slice of a frame
+    const tgt = P.car || P, races = [], COLORS = ["#22d3ee", "#ff3df2", "#ffd60a"], REWARD = [2000, 3000, 4500];
+    for (let r = 0, tries = 0; r < 3 && tries < 9; tries++) { // a route that can't be made is tried again from another start
+      const st = lanePointIn(tgt.x, tgt.y, 250 + r * 250, 900 + r * 400, 80); if (!st) continue;
+      const legs = 3 + r, way = [st]; let ok = true;
+      for (let k = 0; k < legs; k++) {
+        let n = null; for (let t = 0; t < 6 && !n; t++) { n = lanePointIn(way[way.length - 1].x, way[way.length - 1].y, 700, 1400, 80); if (n && RC && RC[n.from] !== RC[st.from]) n = null; } // same piece of road network as the start
+        if (!n) { ok = false; break; } way.push(n);
+      }
+      if (!ok) continue;
+      way.push(st); // a loop back to the start
+      const pts = [];
+      for (let k = 0; k < way.length - 1 && ok; k++) {
+        const a = nearestNode(way[k].x, way[k].y), z = nearestNode(way[k + 1].x, way[k + 1].y), path = nodePath(a.id, z.id);
+        if (path.length < 2 && Math.hypot(z.x - a.x, z.y - a.y) > 200) ok = false; // no road route for this leg: drop the race, never cut through
+        for (const id of path) pts.push(RN[id]);
+        yield;
+      }
+      if (!ok) continue;
+      const checkpoints = []; let last = st;
+      for (const n of pts) if (Math.hypot(n.x - last.x, n.y - last.y) > 260) { checkpoints.push({ x: n.x, y: n.y, uk: true }); last = n; }
+      if (checkpoints.length < 4) continue;
+      checkpoints.push({ x: st.x, y: st.y, uk: true });
+      const street = UKW.streetAt(st.x, st.y) || "London";
+      races.push({ name: street + [" Sprint", " Loop", " Run"][r], reward: REWARD[r], color: COLORS[r], checkpoints, start: { x: st.x, y: st.y, a: st.a, uk: true }, uk: true });
+      r++;
+    }
+    if (races.length) { W.raceRoutes = races; raceLL = UKW.toLatLon(tgt.x, tgt.y); }
+  }
+  let raceLL = null;
 
   // ---------- road graph (stage 2): the real roads as the junction graph traffic, police and GPS drive on ----------
   // Built from the loaded tiles' road lines. Vertices shared by two roads are junctions (also across tile edges);
   // in between, a vertex is kept every ~15 m so curves stay smooth but segments stay long enough for the AI.
   // One-way streets only get the forward edge. UK traffic keeps LEFT (W.LANE_SIDE = -1).
-  let RN = [], rgDirty = false, rgAt = -9, rgJob = null, rgShift = 0, shiftN = 0, rgSlice = 0;
+  let rgDL = 0, RN = [], RC = null, rgDirty = false, rgAt = -9, rgJob = null, rgShift = 0, shiftN = 0, rgSlice = 0;
   function buildGraph() { const job = graphJob(); while (!job.next().done); } // all at once (tests)
-  const RCELL = 300, rgrid = new Map(), JK = 10, KEEP = 90;
+  const RCELL = 300, JK = 10, KEEP = 90; let rgrid = new Map();
+  function gridOf(list) { const g = new Map(); for (const n of list) { const k = Math.floor(n.x / RCELL) * 65536 + Math.floor(n.y / RCELL); let a = g.get(k); if (!a) g.set(k, (a = [])); a.push(n); } return g; }
   function rgHash() {
-    rgrid.clear();
-    for (const n of RN) { const k = Math.floor(n.x / RCELL) * 65536 + Math.floor(n.y / RCELL); let a = rgrid.get(k); if (!a) rgrid.set(k, (a = [])); a.push(n); }
+    rgrid = gridOf(RN);
   }
   // Built as a generator: update() runs it a few milliseconds per frame (it yields between chunks), so loading new
   // tiles never freezes a frame. The finished graph replaces the old one in one step at the end.
@@ -216,11 +272,12 @@
     for (const t of tiles.values()) {
       if (!t.ready) continue; const gx = t.group.position.x, gy = t.group.position.z;
       for (const rd of t.roadLines) { const p = rd.p, pts = []; for (let i = 0; i < p.length; i += 2) pts.push(gx + p[i] * S, gy + p[i + 1] * S); lines.push({ rd, pts }); }
+      yield; // one tile per slice
     }
     const vkey = (x, y) => (Math.round(x / JK) + 1e5) * 2e5 + Math.round(y / JK) + 1e5; // numeric: much faster than strings
     const count = new Map(); // how many road lines touch a point: 2+ = junction
     yield;
-    for (let q = 0; q < lines.length; q++) { if (q % 500 === 499) yield; const L = lines[q], seen = new Set(); for (let i = 0; i < L.pts.length; i += 2) { const k = vkey(L.pts[i], L.pts[i + 1]); if (!seen.has(k)) { seen.add(k); count.set(k, (count.get(k) || 0) + 1); } } }
+    for (let q = 0; q < lines.length; q++) { if ((q & 15) === 15 && performance.now() > rgDL) yield; const L = lines[q], seen = new Set(); for (let i = 0; i < L.pts.length; i += 2) { const k = vkey(L.pts[i], L.pts[i + 1]); if (!seen.has(k)) { seen.add(k); count.set(k, (count.get(k) || 0) + 1); } } }
     const nodes = [], byKey = new Map();
     const nodeAt = (x, y, rd, li) => {
       const k = vkey(x, y); let n = byKey.get(k);
@@ -232,7 +289,7 @@
     };
     const link = (a, b) => { if (a !== b && !a.nb.includes(b.id)) a.nb.push(b.id); }, edges = [];
     for (let li = 0; li < lines.length; li++) {
-      if (li % 400 === 399) yield;
+      if ((li & 15) === 15 && performance.now() > rgDL) yield;
       const { rd, pts } = lines[li], keep = [0]; let acc = 0;
       for (let i = 2; i < pts.length; i += 2) {
         acc += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
@@ -254,12 +311,12 @@
     // is mid-segment, the segment is split there (keeping its one-way direction).
     const SNAP = 72, EC = 120, eg = new Map(), ek = (i, j) => i * 65536 + j;
     const addEdge = (e) => { for (let i = Math.floor(Math.min(e.a.x, e.b.x) / EC); i <= Math.floor(Math.max(e.a.x, e.b.x) / EC); i++) for (let j = Math.floor(Math.min(e.a.y, e.b.y) / EC); j <= Math.floor(Math.max(e.a.y, e.b.y) / EC); j++) { let l = eg.get(ek(i, j)); if (!l) eg.set(ek(i, j), (l = [])); l.push(e); } };
-    for (let q = 0; q < edges.length; q++) { if (q % 2500 === 2499) yield; addEdge(edges[q]); }
+    for (let q = 0; q < edges.length; q++) { if ((q & 15) === 15 && performance.now() > rgDL) yield; addEdge(edges[q]); }
     const crossesWall = (x0, y0, x1, y1) => { for (const f of [0.25, 0.5, 0.75]) if (W.pointBlocked(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 2)) return true; return false; }; // never join through a building
     const swap = (from, oldId, nu) => { const k = from.nb.indexOf(oldId); if (k >= 0) from.nb[k] = nu.id; };
     const loose = nodes.filter((n) => n.deg === 1);
     for (let q = 0; q < loose.length; q++) {
-      if (q % 120 === 119) yield;
+      if ((q & 15) === 15 && performance.now() > rgDL) yield;
       const n = loose[q];
       let best = null, bd = SNAP, bk = 0;
       for (let i = Math.floor((n.x - SNAP) / EC); i <= Math.floor((n.x + SNAP) / EC); i++) for (let j = Math.floor((n.y - SNAP) / EC); j <= Math.floor((n.y + SNAP) / EC); j++) {
@@ -285,7 +342,7 @@
     const pred = new Int32Array(nodes.length).fill(-1); for (const n of nodes) for (const m of n.nb) pred[m] = n.id;
     for (const n of nodes) if (!n.nb.length && pred[n.id] >= 0) n.nb.push(pred[n.id]); // end of the loaded map / one-way dead end: U-turn instead of stranding cars
     yield;
-    for (const n of nodes) delete n.L;
+    for (const n of nodes) n.L = null; // (delete on ~20k objects took ~14 ms)
     yield;
     // traffic lights where main roads meet: real junctions of 3+ ways (2+ main), at most one set per ~60 m (dual
     // carriageways and slip lanes make clusters of junction nodes; one light each would stop traffic every few metres)
@@ -297,7 +354,16 @@
       n.sig = { off: ((n.id * 7) % 10) * 1.9 }; const k = ci * 65536 + cj; let a = litG.get(k); if (!a) litG.set(k, (a = [])); a.push(n);
     }
     yield;
-    RN = nodes; W.nodes = nodes; W.signals = nodes.filter((n) => n.sig); rgHash();
+    // which connected piece of the network each node is on: a route search between two pieces fails at once
+    // instead of exploring the whole map first (tens of ms)
+    const up = new Int32Array(nodes.length); for (let i = 0; i < up.length; i++) up[i] = i;
+    const root = (i) => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+    for (let q = 0; q < nodes.length; q++) { if ((q & 255) === 255 && performance.now() > rgDL) yield; const n = nodes[q]; for (const m of n.nb) { const a = root(n.id), b = root(m); if (a !== b) up[a] = b; } }
+    for (let i = 0; i < up.length; i++) up[i] = root(i);
+    yield;
+    const grid = gridOf(nodes), sigs = nodes.filter((n) => n.sig);
+    yield;
+    RN = nodes; RC = up; rgrid = grid; W.nodes = nodes; W.signals = sigs;
     // every car on the old graph moves to the nearest new edge that points the way it is facing
     for (const c of G.cars) {
       if (!c.ai) continue;
@@ -305,7 +371,9 @@
       if (c.driver === "ai" && c.ai.from !== undefined) anchor(c);
     }
     yield;
-    placePlaces();
+    const tried = new Set(); while (placePlaces(3, tried)) yield; // kerb-snapping is slow: a few places per frame
+    const tgt = P.car || P, here = UKW.toLatLon(tgt.x, tgt.y), busy = G.missions && G.missions.active && G.missions.active.kind === "race";
+    if (!busy && (!raceLL || Math.hypot((here.lat - raceLL.lat) * 111, (here.lon - raceLL.lon) * 69) > 5)) { yield; yield* makeRaces(); }
   }
   function anchor(c) {
     const n = nearestNode(c.x, c.y); if (!n || !n.nb.length) return;
@@ -328,7 +396,7 @@
   }
   // A* over the road graph (shortest by distance), with a small binary heap
   function nodePath(a, b) {
-    if (!RN[a] || !RN[b] || a === b) return [a];
+    if (!RN[a] || !RN[b] || a === b || (RC && RC[a] !== RC[b])) return [a];
     const g = new Float64Array(RN.length).fill(Infinity), prev = new Int32Array(RN.length).fill(-1), heap = [];
     const h = (i) => Math.hypot(RN[i].x - RN[b].x, RN[i].y - RN[b].y);
     const push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
@@ -410,7 +478,7 @@
       if (rgDirty && !rgJob && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; } // at most once a second
       if (rgJob) { // a few ms per frame; a recentre mid-build makes its coordinates stale, so it starts again
         if (rgShift !== shiftN) { rgJob = null; rgDirty = true; }
-        else { const t0 = performance.now(); let k = 0; while (rgJob && performance.now() - t0 < 2) { if (rgJob.next().done) rgJob = null; k++; } rgSlice = Math.max(rgSlice, performance.now() - t0); }
+        else { const t0 = performance.now(); let k = 0; rgDL = t0 + 2; while (rgJob && performance.now() - t0 < 2) { if (rgJob.next().done) rgJob = null; k++; } rgSlice = Math.max(rgSlice, performance.now() - t0); }
       }
       if (!placed) { // first time the tiles under the player are in: put them on the nearest real road
         const here = tiles.get(cx + "/" + cy);
@@ -421,6 +489,7 @@
     },
     hasRoads() { return RN.length > 0; },
     _rebuild() { buildGraph(); }, // tests: time a graph rebuild
+    _shift(dx, dy) { shiftAll(dx, dy); }, // tests: a recentre
     _chunks() { const job = graphJob(), out = []; for (;;) { const t = performance.now(), r = job.next(); out.push(Math.round(performance.now() - t)); if (r.done) break; } return out.join(' '); },
     _slice() { const v = rgSlice; rgSlice = 0; return v; }, // tests: longest per-frame slice of graph building since last asked
     // every place on the real map for the minimap / full map (js/ui.js): game places and the real services found

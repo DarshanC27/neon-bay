@@ -79,13 +79,14 @@
     let ax = tx, ay = ty;
     if (d > 260) {
       ai.repath -= dt;
+      if (ai.path && ai.path.some((id) => !W.nodes[id])) ai.path = null; // the road graph was rebuilt (real UK map): plan again
       if (ai.repath <= 0 || !ai.path || !ai.path.length) { ai.repath = 2; ai.path = W.nodePath(W.nearestNode(car.x, car.y).id, W.nearestNode(tx, ty).id); }
       // drop junctions we've reached, or that are behind us on the road to the next one (no driving back to turn round)
       while (ai.path.length > 1) {
         const n0 = W.nodes[ai.path[0]], n1 = W.nodes[ai.path[1]];
         if (dist(car.x, car.y, n0.x, n0.y) < 90 || (car.x - n0.x) * (n1.x - n0.x) + (car.y - n0.y) * (n1.y - n0.y) > 0) ai.path.shift(); else break;
       }
-      const n = W.nodes[ai.path[0]]; ax = n.x; ay = n.y;
+      const n = W.nodes[ai.path[0]]; if (n) { ax = n.x; ay = n.y; }
     }
     const diff = angDiff(car.a, Math.atan2(ay - car.y, ax - car.x));
     let steer = diff * 2.4;

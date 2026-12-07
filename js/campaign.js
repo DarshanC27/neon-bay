@@ -17,7 +17,11 @@
     { name: "Bay Blackout", giver: "The Admiral", face: "⚓", color: "#ef233c", node: [1, 5], blurb: "The Admiral wants to switch the city off." },
     { name: "Neon Crown", giver: "Vince", face: "👑", color: "#c77dff", node: [4, 4], blurb: "Everything you learned. One night. One crown." },
   ]);
-  CH.forEach((c) => { const n = W.node(c.node[0], c.node[1]); c.hub = { x: n.x + T + 34, y: n.y + T + 34 }; });
+  CH.forEach((c, i) => {
+    const n = W.node(c.node[0], c.node[1]), grid = { x: n.x + T + 34, y: n.y + T + 34 };
+    // on the real UK map each giver stands at their own real London spot (W.places.hub0..9, js/ukworld.js)
+    Object.defineProperty(c, "hub", { get: () => (G.UK && W.places && W.places["hub" + i]) || grid, configurable: true });
+  });
 
   const PLAN = [
     ["joyride", "pickups", "timetrial", "smash", "joyride", "drift", "speed", "courier", "race", "heat"],
@@ -70,18 +74,22 @@
 
   // ================= helpers: seeded positions =================
   function lanePt(rng, cx, cy, minD, maxD) {
+    // Neon Bay: the island's 64 junctions. Real UK map: the loaded roads around (cx, cy), main-ish roads only.
+    const pool = G.UK ? W.nodes.filter((n) => n.rank >= 3 && n.nb.length && Math.abs(n.x - cx) < maxD + 300 && Math.abs(n.y - cy) < maxD + 300) : null;
     for (let k = 0; k < 80; k++) {
-      const n = W.nodes[Math.floor(rng() * 64)], nb = n.nb[Math.floor(rng() * n.nb.length)], m = W.nodes[nb];
-      const t = 0.2 + rng() * 0.6, dx = Math.sign(m.x - n.x), dy = Math.sign(m.y - n.y);
-      const x = lerp(n.x, m.x, t) - dy * 34, y = lerp(n.y, m.y, t) + dx * 34, d = dist(x, y, cx, cy);
-      if (d >= minD && d <= maxD) return { x, y, a: Math.atan2(dy, dx) };
+      if (pool && !pool.length) break;
+      const n = pool ? pool[Math.floor(rng() * pool.length)] : W.nodes[Math.floor(rng() * 64)], nb = n.nb[Math.floor(rng() * n.nb.length)], m = W.nodes[nb];
+      const t = 0.2 + rng() * 0.6, ex = m.x - n.x, ey = m.y - n.y, l = Math.hypot(ex, ey) || 1, dx = ex / l, dy = ey / l;
+      const side = W.LANE_SIDE || 1, lane = m.lw !== undefined && n.lw !== undefined ? Math.min(m.lw, n.lw) : 34;
+      const x = lerp(n.x, m.x, t) - dy * side * lane, y = lerp(n.y, m.y, t) + dx * side * lane, d = dist(x, y, cx, cy);
+      if (d >= minD && d <= maxD && (!G.UK || (l > 60 && !W.pointBlocked(x, y, 8)))) return { x, y, a: Math.atan2(dy, dx), uk: G.UK || undefined };
     }
     const n = W.nearestNode(cx, cy); return { x: n.x + 40, y: n.y + 34, a: 0 };
   }
   function walkPt(rng, cx, cy, minD, maxD) {
     for (let k = 0; k < 40; k++) {
-      const p = lanePt(rng, cx, cy, minD, maxD), ox = -Math.sin(p.a) * 72, oy = Math.cos(p.a) * 72;
-      if (!W.pointBlocked(p.x + ox, p.y + oy, 10)) return { x: p.x + ox, y: p.y + oy, a: p.a };
+      const p = lanePt(rng, cx, cy, minD, maxD), off = G.UK ? -40 : 72, ox = -Math.sin(p.a) * off, oy = Math.cos(p.a) * off; // the kerb on the driving side
+      if (!W.pointBlocked(p.x + ox, p.y + oy, 10)) return { x: p.x + ox, y: p.y + oy, a: p.a, uk: G.UK || undefined };
     }
     return lanePt(rng, cx, cy, minD, maxD);
   }
@@ -213,11 +221,14 @@
   function build(def) {
     const rng = mulberry32(9000 + def.i * 131), ch = CH[def.ch], tier = def.ch + (def.i % 10 >= 7 ? 1 : 0);
     const ctx = { rng, hub: ch.hub, tier, color: ch.color, i: def.i };
-    const steps = []; for (const k of def.kinds) steps.push(...A[k](ctx));
-    const k0 = def.kinds[0], car = steps.find((s) => s.type);
+    // the real UK map has no rooftop routes or stunt ramps yet: those missions become street ones there
+    const UK_SWAP = { rooftop: "ambush", swing: "timetrial", stunts: "drift" };
+    const kinds = G.UK ? def.kinds.map((k) => UK_SWAP[k] || k) : def.kinds;
+    const steps = []; for (const k of kinds) steps.push(...A[k](ctx));
+    const k0 = kinds[0], car = steps.find((s) => s.type);
     const fill = (s) => s.replace("{car}", car ? G.CAR_TYPES[car.type].name : "car").replace("{kmh}", (steps.find((x) => x.kmh) || {}).kmh || 200).replace("{n}", (steps.find((x) => x.n && x.t === "stunts") || {}).n || 2);
     const lines = (BRIEF[k0] || BRIEF.joyride).map((t) => [def.giver, fill(t)]);
-    if (def.kinds.length > 1) lines.push([def.giver, `And this one has ${def.kinds.length} parts. Stay sharp.`]);
+    if (kinds.length > 1) lines.push([def.giver, `And this one has ${def.kinds.length} parts. Stay sharp.`]);
     return { steps, lines };
   }
   C._build = build;
