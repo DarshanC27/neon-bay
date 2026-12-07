@@ -53,13 +53,13 @@
     p.bubble = Math.max(0, p.bubble - dt);
     if (p.state === "wait") { p.bubble = 0.5; return; }
     if (p.crew) return; // paramedics / firefighters / tow drivers: emergency.js moves them
-    if (p.state === "down") { p.timer -= dt; if (p.timer <= 0) { p.state = "walk"; ringNearest(p); } return; }
+    if (p.state === "down") { p.timer -= dt; if (p.timer <= 0) { p.state = "walk"; if (G.UK) ukSnap(p); else ringNearest(p); } return; }
     if (p.state === "flee" || p.state === "fleeAway") {
       p.timer -= dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.walk += dt * 14;
       p.a = Math.atan2(p.vy, p.vx);
       G.collideWorld(p, [[0, 0, 7]], 0, 0);
-      if (p.timer <= 0) { if (p.state === "fleeAway") { p.remove = true; return; } p.state = "walk"; [p.bx, p.by] = blockOfPoint(p.x, p.y); ringNearest(p); p.state = "rejoin"; }
+      if (p.timer <= 0) { if (p.state === "fleeAway") { p.remove = true; return; } p.state = "walk"; if (G.UK) ukSnap(p); else { [p.bx, p.by] = blockOfPoint(p.x, p.y); ringNearest(p); } p.state = "rejoin"; }
       return;
     }
     if (p.state === "curb") { // at the kerb: look both ways, only step out when no car is coming
@@ -74,11 +74,12 @@
     }
     if (p.state === "cross") {
       const dx = p.tx - p.x, dy = p.ty - p.y, d = Math.hypot(dx, dy);
-      if (d < 6) { p.state = "walk"; p.bx = p.nbx; p.by = p.nby; ringNearest(p); return; }
+      if (d < 6) { p.state = "walk"; if (!G.UK) { p.bx = p.nbx; p.by = p.nby; ringNearest(p); } return; }
       const hurry = carComing(p, 140) ? 2.1 : 1.2; // a car bearing down: run the rest of the way
       p.x += (dx / d) * p.speed * hurry * dt; p.y += (dy / d) * p.speed * hurry * dt; p.a = Math.atan2(dy, dx); p.walk += dt * 9 * hurry;
       return;
     }
+    if (G.UK) { ukWalk(p, dt); return; }
     const before = Math.floor(p.s / (9 * T));
     // every third of a second: is someone slower just ahead on my side of the pavement? then fall in behind them
     p.gapT = (p.gapT || 0) - dt;
@@ -116,6 +117,70 @@
       }
     }
   };
+  // ---- the real UK map: people walk the pavements of real streets (W.pavementIn / pavementNear in js/ukworld.js) ----
+  // A person is on the pavement of edge A -> B (node objects), u units from A, on side +1 / -1 of the road, and keeps
+  // a little to their left (kl) so people walking the other way pass them.
+  function ukPlace(p, e) { p.A = e.A; p.B = e.B; p.pw = e.w; p.u = e.u; p.side = e.side; p.N = e.N; p.crossAt = null; if (p.kl == null) p.kl = rand(1, 7); if (p.seed == null) p.seed = rand(1000); }
+  function ukSnap(p) { const e = W.pavementNear && W.pavementNear(p.x, p.y); if (e) { ukPlace(p, e); p.state = "rejoin"; } else p.remove = true; }
+  function ukTarget(p) {
+    const A = p.A, B = p.B, ex = B.x - A.x, ey = B.y - A.y, l = Math.hypot(ex, ey) || 1, dx = ex / l, dy = ey / l, o = p.pw * p.side + p.kl;
+    return [A.x + dx * p.u - dy * o, A.y + dy * p.u + dx * o, Math.atan2(dy, dx), l];
+  }
+  function ukMake(e) {
+    const p = makePed(0, 0, 0); ukPlace(p, e); const [x, y, a] = ukTarget(p); p.x = x; p.y = y; p.a = a;
+    if (Math.random() < 0.22) { const q = makePed(0, 0, 0); q.seed = p.seed; ukPlace(q, e); q.kl = p.kl - 8; q.speed = p.speed; q.buddy = p; p.buddy = q; const [qx, qy] = ukTarget(q); q.x = qx; q.y = qy; q.a = a; return [p, q]; }
+    return [p];
+  }
+  function ukWalk(p, dt) {
+    if (!p.A || p.N !== W.nodes) { ukSnap(p); if (p.remove) return; } // new person, or the road graph was rebuilt
+    p.gapT = (p.gapT || 0) - dt;
+    if (p.gapT <= 0) { // someone slower just ahead on the same stretch of pavement: fall in behind them
+      p.gapT = 0.3; p.slow = 1;
+      for (const q of G.peds) {
+        if (q === p || q === p.buddy || q.A !== p.A || q.B !== p.B || q.side !== p.side || Math.abs(q.kl - p.kl) > 7) continue;
+        const gap = q.u - p.u;
+        if (gap > 0 && gap < 26) { p.slow = q.state === "walk" ? Math.min(1, (q.speed / p.speed) * (0.55 + gap / 58)) : 0.25; break; }
+      }
+    }
+    const pace = p.speed * (1 + G.weather.rain * 0.35) * (p.slow || 1);
+    if (p.state === "walk") {
+      p.u += pace * dt;
+      if (Math.random() < dt * 0.012) {
+        p.state = "idle"; p.timer = rand(2, 6);
+        const b = p.buddy; if (b && b.state === "walk" && !b.remove && dist(b.x, b.y, p.x, p.y) < 30) { b.state = "idle"; b.timer = p.timer; }
+      }
+      if (p.crossAt != null && p.u >= p.crossAt) { // at the kerb: look both ways, then cross to the far pavement
+        p.crossAt = null; const was = p.side; p.side = -was;
+        const [tx, ty] = ukTarget(p);
+        if (W.pointBlocked(tx, ty, 4)) p.side = was; else { p.state = "curb"; p.timer = rand(0.6, 1.6); p.tx = tx; p.ty = ty; return; }
+      }
+      const N = W.nodes, len = Math.hypot(p.B.x - p.A.x, p.B.y - p.A.y);
+      if (p.u >= len) { // the corner: on along another street (straight on most often), back only at a dead end
+        const A = p.A, B = p.B, ax = (B.x - A.x) / (len || 1), ay = (B.y - A.y) / (len || 1);
+        let k = -1, best = -2;
+        for (let i = 0; i < B.un.length; i++) {
+          const C = N[B.un[i]]; if (!C || C === A) continue;
+          const l = Math.hypot(C.x - B.x, C.y - B.y) || 1, h = Math.sin(B.id * 12.9898 + i * 78.233 + p.seed) * 43758.5453, sc = ((C.x - B.x) * ax + (C.y - B.y) * ay) / l + (h - Math.floor(h)) * 1.6; // the same choice for two people walking together
+          if (sc > best) { best = sc; k = i; }
+        }
+        const turnBack = k < 0; if (turnBack) k = B.un.indexOf(A.id);
+        if (k < 0) { ukSnap(p); return; }
+        const C = N[B.un[k]], nl = Math.hypot(C.x - B.x, C.y - B.y);
+        p.u = turnBack ? 0 : Math.min(p.u - len, nl * 0.5); p.A = B; p.B = C; p.pw = B.uw[k];
+        if (turnBack) p.side = -p.side; // same pavement, facing the other way
+        else if (B.un.length >= 3 && nl > 60 && !p.buddy && Math.random() < 0.3) p.crossAt = Math.min(nl * 0.4, p.pw + 30); // cross the side street just past the junction
+      }
+    }
+    const [tx, ty, segA] = ukTarget(p);
+    if (p.state === "rejoin") {
+      const dx = tx - p.x, dy = ty - p.y, d = Math.hypot(dx, dy);
+      if (d < 8) p.state = "walk"; else { p.x += (dx / d) * p.speed * dt; p.y += (dy / d) * p.speed * dt; p.a = Math.atan2(dy, dx); p.walk += dt * 9; }
+      return;
+    }
+    const k = Math.min(1, dt * 8); p.x += (tx - p.x) * k; p.y += (ty - p.y) * k; // corners are rounded, not snapped
+    p.walk += dt * pace * 0.17;
+    p.a += angDiff(p.a, segA) * Math.min(1, dt * 7);
+  }
   // is a moving car going to pass through this person's crossing in the next few seconds?
   function carComing(p, range = 420) {
     const mx = (p.x + p.tx) / 2, my = (p.y + p.ty) / 2;
@@ -355,8 +420,12 @@
         G.cars.push(car);
       }
     }
-    // pedestrians (not yet on the real UK map: they need the footpath graph)
-    if (!G.UK && G.peds.length < G.settings.peds) {
+    // pedestrians: on the real UK map, on the pavements of real streets (closer in while the streets are still empty)
+    if (G.UK) {
+      if (G.peds.length < G.settings.peds) { const e = W.pavementIn(tgt.x, tgt.y, G.peds.length < G.settings.peds / 2 ? 250 : 600, 1500); if (e) G.peds.push(...ukMake(e)); }
+      return;
+    }
+    if (G.peds.length < G.settings.peds) {
       const [pbx, pby] = blockOfPoint(tgt.x, tgt.y);
       const bx = pbx + randi(-2, 2), by = pby + randi(-2, 2);
       if (!isBlock(bx, by)) return;

@@ -25,7 +25,8 @@ with sync_playwright() as p:
     ll = pg.evaluate("G.ukWorld.toLatLon(G.player.x, G.player.y)")
     check("new game starts at Trafalgar Square", abs(ll["lat"] - 51.508) < 0.003 and abs(ll["lon"] + 0.1281) < 0.004, ll)
     check("player near the origin (float precision)", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"))
-    check("grid city's cars and people cleared", pg.evaluate("G.peds.length === 0 && G.cars.every(c => c === G.player.car || c.driver === 'ai' || c.driver === 'police')"))
+    check("grid city's cars and people cleared", pg.evaluate("G.peds.every(p => p.A) && G.cars.every(c => c === G.player.car || c.driver === 'ai' || c.driver === 'police')"))
+    check("a new game loads the map once", pg.evaluate("G.ukWorld.stats().anchors") == 1, pg.evaluate("G.ukWorld.stats().anchors"))
     check("street name shown", bool(pg.evaluate("G.world.districtAt(G.player.x, G.player.y)")))
     check("walls block (pointBlocked finds a wall)", pg.evaluate("""(() => { for (let r = 30; r < 3000; r += 30) for (let a = 0; a < 6.28; a += 0.4)
         if (G.world.pointBlocked(G.player.x + Math.cos(a) * r, G.player.y + Math.sin(a) * r)) return true; return false; })()"""))
@@ -60,6 +61,23 @@ with sync_playwright() as p:
     check("traffic keeps left (UK)", tr["judged"] == 0 or tr["left"] >= 0.8 * tr["judged"], tr)
     check("traffic stays out of buildings", tr["inWall"] == 0, tr)
     check("most traffic is on its road", tr["off"] <= max(2, (tr["off"] + tr["judged"]) // 3), tr)
+    # ---- people on the real pavements ----
+    for i in range(15):
+        if pg.evaluate("G.peds.length") >= 20: break
+        time.sleep(1)
+    PEDJS = """(() => { const W = G.world, out = { n: G.peds.length, walking: 0, onPave: 0, inWall: 0, cross: 0, pos: {} };
+        for (const p of G.peds) { if (W.pointBlocked(p.x, p.y, 1)) out.inWall++; if (p.state === 'cross' || p.state === 'curb') out.cross++;
+          out.pos[G.peds.indexOf(p)] = [p.x, p.y];
+          if (p.state !== 'walk' || !p.A) continue; out.walking++;
+          const ex = p.B.x - p.A.x, ey = p.B.y - p.A.y, l = Math.hypot(ex, ey) || 1, side = Math.abs((ex * (p.y - p.A.y) - ey * (p.x - p.A.x)) / l);
+          if (side > p.pw - 14 && side < p.pw + 14) out.onPave++; }
+        return out; })()"""
+    p1 = pg.evaluate(PEDJS); time.sleep(3); p2 = pg.evaluate(PEDJS)
+    moved = sum(1 for k, v in p1["pos"].items() if k in p2["pos"] and ((v[0] - p2["pos"][k][0]) ** 2 + (v[1] - p2["pos"][k][1]) ** 2) ** 0.5 > 40)
+    info = {k: p2[k] for k in ("n", "walking", "onPave", "inWall", "cross")}; info["moved"] = moved
+    check("people walk the real streets", p2["n"] >= 20 and moved >= p2["n"] // 3, info)
+    check("walkers are on the pavement beside the road, not in it", p2["onPave"] >= 0.85 * p2["walking"], info)
+    check("people stay out of buildings (almost all)", p2["inWall"] <= max(2, p2["n"] // 12), info)
     cn = pg.evaluate("""(() => { const N = G.world.nodes, s = G.world.nearestNode(G.player.x, G.player.y).id, seen = new Uint8Array(N.length), q = [s]; seen[s] = 1;
         for (let i = 0; i < q.length; i++) for (const m of N[q[i]].nb) if (!seen[m]) { seen[m] = 1; q.push(m); }
         let ok = 0, tries = 0; for (let k = 0; k < 400 && tries < 60; k++) { const t = N[(k * 7919) % N.length]; if (Math.hypot(t.x - N[s].x, t.y - N[s].y) < 1500 || t.rank < 3) continue; tries++; if (G.world.nodePath(s, t.id).length > 1) ok++; }
@@ -95,6 +113,11 @@ with sync_playwright() as p:
     after = pg.evaluate("G.ukWorld.stats()")
     check("recentring keeps the loaded map (no re-anchor and reload every 3 km)", after["anchors"] == before["anchors"] and after["tiles"] >= before["tiles"] - 1, [before, after])
     check("no page errors", not errs and not pg.evaluate("G.lastError"), errs[:3])
+    pg.close()
+    # stage 6: the real map is the default; ?world=grid still plays the old city
+    for q, want in (("", True), ("?world=grid", False)):
+        pg = b.new_page(); pg.goto(f"http://127.0.0.1:{srv.server_address[1]}/index.html{q}"); time.sleep(1.5)
+        check(f"index.html{q or ' (no option)'} plays the {'real UK' if want else 'old grid city'}", pg.evaluate("!!G.UK") == want); pg.close()
     b.close()
 srv.shutdown()
 print(f"{ok}/{total} checks passed")

@@ -9,7 +9,7 @@ def check(name, ok, info=""): results[name] = ok; print(("PASS " if ok else "FAI
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 1600, "height": 900})
     pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
-    pg.goto((ROOT / "index.html").as_uri()); time.sleep(2); pg.click("text=NEW GAME"); time.sleep(1.5)
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); time.sleep(2); pg.click("text=NEW GAME"); time.sleep(1.5)
     js(pg, "(() => { const c = G.cars.find(c => c.starter); G.player.x = c.x; G.player.y = c.y + 30; })()"); pg.keyboard.press("KeyF"); time.sleep(0.3)
     check("enter car", js(pg, "!!G.player.car"))
     # --- rideshare: start, teleport to passenger, pick up, teleport to destination ---

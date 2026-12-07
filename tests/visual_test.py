@@ -7,7 +7,7 @@ def js(pg, c): return pg.evaluate(c)
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 1600, "height": 900})
     pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto((ROOT / "index.html").as_uri()); time.sleep(2.5); pg.click("text=NEW GAME"); time.sleep(2)
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); time.sleep(2.5); pg.click("text=NEW GAME"); time.sleep(2)
     look = "(yaw, pitch) => { G.cam3.yaw = yaw; G.cam3.pitch = pitch; G.cam3.lastMouse = G.time + 999; }"
     # 1. night beach: ferris wheel + fireworks show
     js(pg, "G.debug.setTime(22.2); G.player.x = 86.5*64; G.player.y = 30*64; G.render.snapCamera()")

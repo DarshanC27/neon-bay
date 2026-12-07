@@ -1,4 +1,4 @@
-// ---------- THE REAL UK as the game's map (stage 1, behind ?world=uk; see docs/UK_WORLD_PLAN.md) ----------
+// ---------- THE REAL UK as the game's map (the default since stage 6; ?world=grid for the old city; see docs/UK_WORLD_PLAN.md) ----------
 // OpenStreetMap buildings, roads, water and parks from OpenFreeMap vector tiles, built in workers
 // (earth/osm_worker.js, shared with the earth.html prototype) and streamed around the player.
 // The game's world is level for now, so the worker skips terrain (flat: true).
@@ -8,7 +8,10 @@
 // The UK is millions of units across, too far for GPU float precision, so when the player gets ~3 km from the
 // origin, the world and every entity shift back by the same amount (recentre).
 (function () {
-  const UK = (G.UK = new URLSearchParams(location.search).get("world") === "uk");
+  // stage 6: the real UK is the default map. ?world=grid plays the old made-up city, which is also used when the
+  // device is offline or the page is opened as a file (the real map streams tiles from the internet in workers)
+  const pick = new URLSearchParams(location.search).get("world");
+  const UK = (G.UK = pick ? pick === "uk" : navigator.onLine !== false && location.protocol !== "file:");
   if (!UK) return;
   const W = G.world, P = G.player;
   const S = 6, Z = 14, C = 40075016.686, D2R = Math.PI / 180, R2D = 180 / Math.PI, CELL = 150; // CELL: collision grid in game units
@@ -204,7 +207,7 @@
     OX += dx; OY += dy; shiftN++; lastX += dx; lastY += dy; // (else the next frame sees the shift as a teleport and reloads every tile)
     for (const t of tiles.values()) if (t.group) t.group.position.add(new THREE.Vector3(dx, 0, dy));
     const mv = (e) => { if (e) { e.x += dx; e.y += dy; } };
-    mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
+    mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) { mv(p); if (p.tx != null) { p.tx += dx; p.ty += dy; } } // (and where they are crossing to)
     for (const n of RN) mv(n); rgHash();
     for (const c of G.cars) if (c.ai && c.ai.path) c.ai.path = null; // police / ambulance routes are re-planned
     const seen = new Set([P, ...G.cars, ...G.peds, G.state.waypoint]); // already moved above
@@ -243,7 +246,11 @@
       }
       if (!ok) continue;
       const checkpoints = []; let last = st;
-      for (const n of pts) if (Math.hypot(n.x - last.x, n.y - last.y) > 260) { checkpoints.push({ x: n.x, y: n.y, uk: true }); last = n; }
+      for (let k = 0; k < pts.length; k++) {
+        const n = pts[k], pv = pts[k - 1], sl = pv ? Math.hypot(n.x - pv.x, n.y - pv.y) : 0;
+        for (let f = 260; f < sl - 130; f += 260) { const q = { x: pv.x + (n.x - pv.x) * f / sl, y: pv.y + (n.y - pv.y) * f / sl }; if (Math.hypot(q.x - last.x, q.y - last.y) > 260) { checkpoints.push({ x: q.x, y: q.y, uk: true }); last = q; } } // a long straight (a bridge, a tunnel): checkpoints along it
+        if (Math.hypot(n.x - last.x, n.y - last.y) > 260) { checkpoints.push({ x: n.x, y: n.y, uk: true }); last = n; }
+      }
       if (checkpoints.length < 4) continue;
       checkpoints.push({ x: st.x, y: st.y, uk: true });
       const street = UKW.streetAt(st.x, st.y) || "London";
@@ -314,7 +321,7 @@
     for (let q = 0; q < edges.length; q++) { if ((q & 15) === 15 && performance.now() > rgDL) yield; addEdge(edges[q]); }
     const crossesWall = (x0, y0, x1, y1) => { for (const f of [0.25, 0.5, 0.75]) if (W.pointBlocked(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 2)) return true; return false; }; // never join through a building
     const swap = (from, oldId, nu) => { const k = from.nb.indexOf(oldId); if (k >= 0) from.nb[k] = nu.id; };
-    const loose = nodes.filter((n) => n.deg === 1);
+    const loose = nodes.filter((n) => n.deg === 1), joins = [];
     for (let q = 0; q < loose.length; q++) {
       if ((q & 15) === 15 && performance.now() > rgDL) yield;
       const n = loose[q];
@@ -336,11 +343,23 @@
         if (b.nb.includes(a.id)) { swap(b, a.id, m); m.nb.push(a.id); }
         best.dead = true; const e1 = { a, b: m, li: best.li }, e2 = { a: m, b, li: best.li }; edges.push(e1, e2); addEdge(e1); addEdge(e2);
       }
-      link(n, m); link(m, n); n.deg++; m.deg++;
+      link(n, m); link(m, n); n.deg++; m.deg++; joins.push(n, m);
     }
     yield;
     const pred = new Int32Array(nodes.length).fill(-1); for (const n of nodes) for (const m of n.nb) pred[m] = n.id;
     for (const n of nodes) if (!n.nb.length && pred[n.id] >= 0) n.nb.push(pred[n.id]); // end of the loaded map / one-way dead end: U-turn instead of stranding cars
+    yield;
+    // pavements: people walk both ways along streets (one-way or not) that have them: residential streets up to
+    // A roads, not service alleys, motorways or bridge decks. un = neighbours on foot, uw = how far the pavement's
+    // middle is from the road's centre line (half the road plus ~2 m)
+    for (const n of nodes) { n.un = []; n.uw = []; }
+    const pave = (a, b, w) => { const k = a.un.indexOf(b.id); if (k < 0) { a.un.push(b.id); a.uw.push(w); } else if (w > a.uw[k]) a.uw[k] = w; };
+    for (let q = 0; q < edges.length; q++) {
+      if ((q & 255) === 255 && performance.now() > rgDL) yield;
+      const e = edges[q], rd = lines[e.li].rd; if (e.dead || rd.br || rd.rank < 3 || rd.rank > 7) continue;
+      const w = rd.w * S * 0.5 + 12; pave(e.a, e.b, w); pave(e.b, e.a, w);
+    }
+    for (let q = 0; q < joins.length; q += 2) { const a = joins[q], b = joins[q + 1]; if (a.un.length && b.un.length) { const w = Math.min(Math.max(...a.uw), Math.max(...b.uw)); pave(a, b, w); pave(b, a, w); } }
     yield;
     for (const n of nodes) n.L = null; // (delete on ~20k objects took ~14 ms)
     yield;
@@ -437,6 +456,37 @@
   W.route = (x, y, tx, ty) => { const pts = [{ x, y }]; if (RN.length) for (const id of nodePath(nearestNode(x, y).id, nearestNode(tx, ty).id)) pts.push({ x: RN[id].x, y: RN[id].y }); pts.push({ x: tx, y: ty }); return pts; };
   W.randomLanePoint = (x, y, minD, maxD) => (RN.length ? lanePointIn(x, y, minD, maxD, 40) : null);
   W.lanePointNear = (x, y, minD, maxD) => (RN.length ? lanePointIn(x, y, minD, maxD, 120) : null);
+  // ---------- pavements (people on foot): a spot is { A, B, w, u, side, N }: on the pavement of edge A -> B, u units
+  // from A, on the left (side 1) or right (-1) of the road looking from A to B, w from the centre line ----------
+  function pavePos(e) {
+    const ex = e.B.x - e.A.x, ey = e.B.y - e.A.y, l = Math.hypot(ex, ey) || 1, dx = ex / l, dy = ey / l;
+    return { x: e.A.x + dx * e.u - dy * e.w * e.side, y: e.A.y + dy * e.u + dx * e.w * e.side, a: Math.atan2(dy, dx), len: l };
+  }
+  function paveIn(x, y, minD, maxD, tries) {
+    const pool = [], R = maxD + 200;
+    for (let i = Math.floor((x - R) / RCELL); i <= Math.floor((x + R) / RCELL); i++) for (let j = Math.floor((y - R) / RCELL); j <= Math.floor((y + R) / RCELL); j++) { const a = rgrid.get(i * 65536 + j); if (a) for (const n of a) if (n.un && n.un.length) pool.push(n); }
+    if (!pool.length) return null;
+    for (let k = 0; k < tries; k++) {
+      const n = pool[Math.floor(Math.random() * pool.length)], i = Math.floor(Math.random() * n.un.length), m = RN[n.un[i]];
+      if (!m) continue;
+      const len = Math.hypot(m.x - n.x, m.y - n.y); if (len < 30) continue;
+      const e = { A: n, B: m, w: n.uw[i], u: len * (0.1 + Math.random() * 0.8), side: Math.random() < 0.5 ? 1 : -1, N: RN }, q = pavePos(e), d = Math.hypot(q.x - x, q.y - y);
+      if (d >= minD && d <= maxD && !W.pointBlocked(q.x, q.y, 4)) return e;
+    }
+    return null;
+  }
+  function paveNear(x, y) { // the closest pavement to (x, y): after being knocked down, running off, or a map rebuild
+    const cx = Math.floor(x / RCELL), cy = Math.floor(y / RCELL); let best = null, bd = Infinity;
+    for (let i = cx - 2; i <= cx + 2; i++) for (let j = cy - 2; j <= cy + 2; j++) { const a = rgrid.get(i * 65536 + j); if (a) for (const n of a) if (n.un) for (let k = 0; k < n.un.length; k++) {
+      const m = RN[n.un[k]], ex = m.x - n.x, ey = m.y - n.y, ll = ex * ex + ey * ey || 1; let t = ((x - n.x) * ex + (y - n.y) * ey) / ll; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const px = n.x + ex * t, py = n.y + ey * t, d = Math.hypot(x - px, y - py) - n.uw[k] * 0.5; // prefer the road whose pavement it is on
+      if (d < bd) { bd = d; const l = Math.sqrt(ll); best = { A: n, B: m, w: n.uw[k], u: t * l, side: (ex * (y - n.y) - ey * (x - n.x)) >= 0 ? 1 : -1, N: RN }; }
+    } }
+    return best;
+  }
+  W.pavementIn = (x, y, minD, maxD) => (RN.length ? paveIn(x, y, minD, maxD, 40) : null);
+  W.pavementNear = (x, y) => (RN.length ? paveNear(x, y) : null);
+  W.pavePos = pavePos;
   function nearestRoad(x, y) {
     let best = null, bd = Infinity;
     for (const t of tiles.values()) {

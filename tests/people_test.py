@@ -17,7 +17,7 @@ try:
         b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 1280, "height": 720})
         pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type == "error" and errs.append(m.text[:300]))
         js = pg.evaluate
-        pg.goto(f"http://127.0.0.1:{port}/index.html"); time.sleep(2.5); pg.click("text=NEW GAME")
+        pg.goto(f"http://127.0.0.1:{port}/index.html?world=grid"); time.sleep(2.5); pg.click("text=NEW GAME")
         for _ in range(60):
             if js("G.people && G.people.ready && G.people.CAST.filter(k => G.people.has(k)).length >= 6"): break
             time.sleep(0.5)

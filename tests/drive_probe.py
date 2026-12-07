@@ -1,6 +1,6 @@
 import time, pathlib, json
 from playwright.sync_api import sync_playwright
-URL = (pathlib.Path(__file__).resolve().parent.parent / "index.html").as_uri()
+URL = (pathlib.Path(__file__).resolve().parent.parent / "index.html").as_uri() + "?world=grid"
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 1600, "height": 900})
     pg.goto(URL); time.sleep(2); pg.click("text=NEW GAME"); time.sleep(1.5)
