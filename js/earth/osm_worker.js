@@ -195,6 +195,13 @@ function build(layers, dem, T, S, detail) {
     else if (r.isPath && r.f.props.class === "path" && !r.bridge) footLines.push({ p: pts });
   }
 
+  // ---------- places (OpenMapTiles "poi" layer): hospitals, police, banks, fuel... for the game's real-world places ----------
+  const pois = [];
+  if (layers.poi) for (let i = 0; i < layers.poi.feats.length; i++) {
+    const f = layers.poi.read(i); if (f.type !== 1 || !f.rings[0]) continue;
+    const pr = f.props; pois.push({ c: pr.class || "", s: pr.subclass || "", n: pr["name:en"] || pr.name || "", x: f.rings[0][0] * mPerU, z: f.rings[0][1] * mPerU });
+  }
+
   // ---------- bridge decks ----------
   const bridges = [], dpos = [], dnor = [], dcol = [], didx = [];
   for (const r of roads) if (r.bridge && !r.rail && (!r.isPath || r.st[0] >= 3)) for (const ring of r.f.rings) {
@@ -341,7 +348,7 @@ function build(layers, dem, T, S, detail) {
   const out = {
     T, N, heights: H, ground: { pos: gpos, uv: guv, idx: new Uint32Array(gidx) }, texture: bmp,
     buildings: { pos: new Float32Array(pos), nor: new Float32Array(nor), uv: new Float32Array(uv), col: new Float32Array(col), idx: new Uint32Array(idx), count: nb, pitched: npitch },
-    walls: new Float32Array(segs), trees: new Float32Array(trees), names, roadLines, footLines, bridges,
+    walls: new Float32Array(segs), trees: new Float32Array(trees), names, roadLines, footLines, bridges, pois,
     decks: { pos: new Float32Array(dpos), nor: new Float32Array(dnor), col: new Float32Array(dcol), idx: new Uint32Array(didx) },
   };
   out.transfer = [H.buffer, gpos.buffer, guv.buffer, out.ground.idx.buffer, bmp, out.buildings.pos.buffer, out.buildings.nor.buffer, out.buildings.uv.buffer, out.buildings.col.buffer, out.buildings.idx.buffer, out.walls.buffer, out.trees.buffer, out.decks.pos.buffer, out.decks.nor.buffer, out.decks.col.buffer, out.decks.idx.buffer];

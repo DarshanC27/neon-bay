@@ -43,16 +43,44 @@ with sync_playwright() as p:
     n_ai = pg.evaluate("G.cars.filter(c => c.driver === 'ai').length")
     check("traffic spawns on real roads", n_ai >= 4, n_ai)
     time.sleep(6)
-    tr = pg.evaluate("""(() => { const W = G.world, cars = G.cars.filter(c => c.driver === 'ai' && !c.wrecked); let moving = 0, left = 0, judged = 0, off = 0, inWall = 0;
+    TRJS = """(() => { const W = G.world, cars = G.cars.filter(c => c.driver === 'ai' && !c.wrecked); let moving = 0, left = 0, judged = 0, off = 0, inWall = 0;
         for (const c of cars) { if (c.speed > 20) moving++; if (W.pointBlocked(c.x, c.y)) inWall++;
           const f = W.nodes[c.ai.from], t = W.nodes[c.ai.to]; if (!f || !t || !(f.lw > 0)) continue; const ex = t.x - f.x, ey = t.y - f.y, l = Math.hypot(ex, ey);
-          if (l < 120 || c.ai.rev > 0) continue; const side = (ex * (c.y - f.y) - ey * (c.x - f.x)) / l, head = (Math.cos(c.a) * ex + Math.sin(c.a) * ey) / l;
+          const al = ((c.x - f.x) * ex + (c.y - f.y) * ey) / l; // judge mid-road only: near a junction cars are turning
+          if (l < 120 || c.ai.rev > 0 || al < 70 || al > l - 70) continue; const side = (ex * (c.y - f.y) - ey * (c.x - f.x)) / l, head = (Math.cos(c.a) * ex + Math.sin(c.a) * ey) / l;
           if (Math.abs(side) > 60 || head < 0.9) { off++; continue; } judged++; if (side < -2) left++; }
-        return { cars: cars.length, moving, left, judged, off, inWall }; })()""")
+        return { cars: cars.length, moving, left, judged, off, inWall }; })()"""
+    tr = {"cars": 0, "moving": 0, "left": 0, "judged": 0, "off": 0, "inWall": 0}
+    for _ in range(5):  # sum over 5 snapshots a second apart: one snapshot judges too few cars to be reliable
+        snap = pg.evaluate(TRJS)
+        for k in ("left", "judged", "off", "inWall"): tr[k] += snap[k]
+        tr["cars"], tr["moving"] = snap["cars"], snap["moving"]
+        time.sleep(1)
     check("traffic is driving", tr["moving"] >= max(2, tr["cars"] // 2), tr)
     check("traffic keeps left (UK)", tr["judged"] == 0 or tr["left"] >= 0.8 * tr["judged"], tr)
     check("traffic stays out of buildings", tr["inWall"] == 0, tr)
     check("most traffic is on its road", tr["off"] <= max(2, (tr["off"] + tr["judged"]) // 3), tr)
+    cn = pg.evaluate("""(() => { const N = G.world.nodes, s = G.world.nearestNode(G.player.x, G.player.y).id, seen = new Uint8Array(N.length), q = [s]; seen[s] = 1;
+        for (let i = 0; i < q.length; i++) for (const m of N[q[i]].nb) if (!seen[m]) { seen[m] = 1; q.push(m); }
+        let ok = 0, tries = 0; for (let k = 0; k < 400 && tries < 60; k++) { const t = N[(k * 7919) % N.length]; if (Math.hypot(t.x - N[s].x, t.y - N[s].y) < 1500 || t.rank < 3) continue; tries++; if (G.world.nodePath(s, t.id).length > 1) ok++; }
+        const t0 = performance.now(); G.ukWorld._rebuild(); const ms = performance.now() - t0;
+        return { reach: q.length / N.length, routes: ok / Math.max(1, tries), ms }; })()""")
+    check("road network is joined across tile seams (85%+ reachable)", cn["reach"] >= 0.85 and cn["routes"] >= 0.85, cn)
+    check("road graph rebuild is quick (< 250 ms)", cn["ms"] < 250, cn)
+    # ---- stage 3: places at real spots ----
+    print("  poi classes:", {k: v for k, v in sorted(pg.evaluate("G.ukWorld.poiCounts()").items(), key=lambda kv: -kv[1])[:12]})
+    pl = pg.evaluate("G.ukWorld.places()")
+    check("game places are on the real map", len(pl) >= 10 and all(abs(q["x"]) < 1e6 for q in pl), [q["kind"] for q in pl])
+    sh = pg.evaluate("(() => { const ll = G.ukWorld.placeLatLon('safehouse'), o = G.world.pois.safehouse; return { lat: ll.lat, lon: ll.lon, blocked: !!G.world.pointBlocked(o.x, o.y, 6) }; })()")
+    check("safehouse at its Covent Garden spot, on open ground", abs(sh["lat"] - 51.5122) < 0.002 and abs(sh["lon"] + 0.1229) < 0.003 and not sh["blocked"], sh)
+    hp = pg.evaluate("({ real: G.world.pois.hospital.real || '', name: G.world.pois.hospital.name })")
+    check("hospital is a real one from the map", bool(hp["real"]), hp)
+    check("the real map counts as city (events, emergencies)", pg.evaluate("!!G.world.cityAt(G.player.x, G.player.y)"))
+    hll = pg.evaluate("G.ukWorld.placeLatLon('hospital')")
+    pg.evaluate("(() => { const h = G.world.pois.hospital; G.player.x = h.x; G.player.y = h.y; })()"); time.sleep(6)
+    at = pg.evaluate("G.ukWorld.toLatLon(G.player.x, G.player.y)")
+    check("respawn at the hospital lands there (not back where you were)", abs(at["lat"] - hll["lat"]) < 0.003 and abs(at["lon"] - hll["lon"]) < 0.004, [at, hll])
+    ll = at
     # a teleport (like a hospital respawn) re-anchors the map instead of being treated as travel
     pg.evaluate("G.player.x += 5e6; G.player.y += 5e6"); time.sleep(4)
     check("teleport re-anchors near origin", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"), pg.evaluate("[G.player.x, G.player.y]"))
