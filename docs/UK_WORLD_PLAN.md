@@ -43,7 +43,12 @@ districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller o
    street ones there), the ten mission givers stand at real London spots, three street races are made from the real
    roads near the player (named after the street; a leg with no road route drops the race), and mission targets
    move with the map when it recentres. The road network now labels its connected pieces, so a route search between
-   two of them fails at once. Multiplayer (5b: lat/lon in both transports) is next.
+   two of them fails at once.
+   *Status 2026-12-07 (5b):* multiplayer on the real map. Positions travel in one fixed London-wide frame
+   (`G.ukWorld.toShared` / `fromShared`, through lat/lon), so players whose maps are centred in different places
+   still meet at the same real spot; the server and P2P host only relay, so both transports work unchanged. Grid-city
+   and real-map players in one room are not drawn in each other's world. Also fixed: every ~3 km recentre was
+   mistaken for a teleport and reloaded the whole map.
 6. **Switch over.** UK becomes the default map; the grid city and its assets are removed.
 7. **Terrain.** Real heights for cars, people, physics and camera.
 8. **Realism passes.** Facades by building type, street furniture, car bodies and paint, lighting.

@@ -18,7 +18,7 @@
   const START = { lat: 51.5080, lon: -0.1281, name: "Trafalgar Square, London" };
 
   let scene = null, renderer = null, ou = 0, ov = 0, scale = C, OX = 0, OY = 0; // origin: mercator (ou, ov) sits at game point (OX, OY)
-  const tiles = new Map(); let gen = 0, placed = false, lastX = 0, lastY = 0, inGame = false;
+  const tiles = new Map(); let gen = 0, anchors = 0, placed = false, lastX = 0, lastY = 0, inGame = false;
   const workers = [], pending = new Map(); let jobId = 0, rr = 0;
   const segs = new Map(); // collision hash: cell -> wall segments (game units)
   let mats = null;
@@ -201,7 +201,7 @@
 
   // ---------- streaming, placing the player, recentring ----------
   function shiftAll(dx, dy) { // move the player, every vehicle and person, the tiles and the collision hash by (dx, dy)
-    OX += dx; OY += dy; shiftN++;
+    OX += dx; OY += dy; shiftN++; lastX += dx; lastY += dy; // (else the next frame sees the shift as a teleport and reloads every tile)
     for (const t of tiles.values()) if (t.group) t.group.position.add(new THREE.Vector3(dx, 0, dy));
     const mv = (e) => { if (e) { e.x += dx; e.y += dy; } };
     mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
@@ -236,7 +236,7 @@
       way.push(st); // a loop back to the start
       const pts = [];
       for (let k = 0; k < way.length - 1 && ok; k++) {
-        const a = nearestNode(way[k].x, way[k].y), z = nearestNode(way[k + 1].x, way[k + 1].y), path = nodePath(a.id, z.id);
+        const a = nearestNode(way[k].x, way[k].y), z = nearestNode(way[k + 1].x, way[k + 1].y), path = yield* astar(a.id, z.id);
         if (path.length < 2 && Math.hypot(z.x - a.x, z.y - a.y) > 200) ok = false; // no road route for this leg: drop the race, never cut through
         for (const id of path) pts.push(RN[id]);
         yield;
@@ -371,6 +371,7 @@
       if (c.driver === "ai" && c.ai.from !== undefined) anchor(c);
     }
     yield;
+    for (const t of tiles.values()) if (t.ready && !t.rp) { t.rp = {}; for (const k in REAL) t.rp[k] = t.pois.filter(REAL[k]); yield; } // hospitals / police per tile, one tile per slice
     const tried = new Set(); while (placePlaces(3, tried)) yield; // kerb-snapping is slow: a few places per frame
     const tgt = P.car || P, here = UKW.toLatLon(tgt.x, tgt.y), busy = G.missions && G.missions.active && G.missions.active.kind === "race";
     if (!busy && (!raceLL || Math.hypot((here.lat - raceLL.lat) * 111, (here.lon - raceLL.lon) * 69) > 5)) { yield; yield* makeRaces(); }
@@ -395,7 +396,9 @@
     return best;
   }
   // A* over the road graph (shortest by distance), with a small binary heap
-  function nodePath(a, b) {
+  function nodePath(a, b) { const job = astar(a, b); let r; while (!(r = job.next()).done); return r.value; }
+  // A* as a generator: route searches made while building (race routes) pause between frames; nodePath runs it at once
+  function* astar(a, b) {
     if (!RN[a] || !RN[b] || a === b || (RC && RC[a] !== RC[b])) return [a];
     const g = new Float64Array(RN.length).fill(Infinity), prev = new Int32Array(RN.length).fill(-1), heap = [];
     const h = (i) => Math.hypot(RN[i].x - RN[b].x, RN[i].y - RN[b].y);
@@ -403,6 +406,7 @@
     const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
     g[a] = 0; prev[a] = a; push(h(a), a); let n = 0;
     while (heap.length && n++ < 60000) {
+      if ((n & 511) === 511 && performance.now() > rgDL) yield;
       const [, c] = pop(); if (c === b) break;
       for (const nb of RN[c].nb) { const d = g[c] + Math.hypot(RN[nb].x - RN[c].x, RN[nb].y - RN[c].y); if (d < g[nb]) { g[nb] = d; prev[nb] = c; push(d + h(nb), nb); } }
     }
@@ -444,6 +448,7 @@
     }
     return best;
   }
+  const SH0 = { lat: 51.5074, lon: -0.1278 }, SHY = 110574 * S, SHX = 111320 * Math.cos((SH0.lat * Math.PI) / 180) * S;
   const UKW = (G.ukWorld = {
     S, start: START,
     init() {
@@ -462,7 +467,7 @@
         // goes there; a jump anywhere else (a far-off grid-city position from the old map) keeps the current real place
         const real = Math.hypot(tgt.x - OX, tgt.y - OY) < 30000 * S;
         const ll = !inGame ? START : real ? UKW.toLatLon(tgt.x, tgt.y) : UKW.toLatLon(lastX, lastY); inGame = true;
-        for (const t of tiles.values()) dispose(t); tiles.clear(); rehash();
+        anchors++; for (const t of tiles.values()) dispose(t); tiles.clear(); rehash();
         OX = tgt.x; OY = tgt.y; ou = lonToU(ll.lon); ov = latToV(ll.lat); placed = false; shiftAll(-Math.round(tgt.x), -Math.round(tgt.y));
       }
       lastX = tgt.x; lastY = tgt.y;
@@ -498,6 +503,10 @@
     placeLatLon(k) { return snapped[k] || placeLL[k] || null; },
     poiCounts() { const c = {}; for (const t of tiles.values()) if (t.ready) for (const q of t.pois) c[q.c] = (c[q.c] || 0) + 1; return c; },
     roads() { return { nodes: RN.length, signals: RN.filter((n) => n.sig).length, oneWayEdges: RN.reduce((s, n) => s + n.nb.filter((m) => !RN[m].nb.includes(n.id)).length, 0) }; },
+    // multiplayer (js/net.js): each player's map is centred on themselves, so positions travel in one fixed
+    // London-wide frame (game units, x east, y south of Charing Cross) and are turned back into local ones
+    toShared(x, y) { const ll = UKW.toLatLon(x, y); return { x: (ll.lon - SH0.lon) * SHX, y: (SH0.lat - ll.lat) * SHY }; },
+    fromShared(x, y) { return fromLatLon(SH0.lat - y / SHY, SH0.lon + x / SHX); },
     toLatLon(x, y) { return { lat: vToLat(ov + (y - OY) / (scale * S)), lon: uToLon(ou + (x - OX) / (scale * S)) }; },
     streetAt(x, y) {
       let best = null, bd = 30 * S;
@@ -505,7 +514,7 @@
         for (const n of t.names) { const a = n.p; for (let i = 0; i < a.length - 2; i += 2) { const d = segD(x, y, { x0: gx + a[i] * S, y0: gy + a[i + 1] * S, x1: gx + a[i + 2] * S, y1: gy + a[i + 3] * S }); if (d < bd) { bd = d; best = n.n; } } } }
       return best;
     },
-    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed }; },
+    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed, anchors }; },
     attribution: "© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles",
   });
 })();
