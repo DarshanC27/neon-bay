@@ -645,7 +645,8 @@
   // screen-edge arrow toward the current objective
   C.updateUI = function () {
     const m = G.missions.active;
-    const tgt = m ? G.missions.markers().find((k) => k.main) : C.available()[0];
+    let tgt = m ? G.missions.markers().find((k) => k.main) : C.available()[0];
+    if (tgt && G.ui.onMap && !G.ui.onMap(tgt)) tgt = null; // real UK map: only targets placed on it
     // every style below is written only when it changes, and the arrow moves with a transform (no layout work)
     const A = arrowState, show = (v) => { if (A.disp !== v) { A.disp = v; el.arrow.style.display = v; } };
     if (!tgt || G.state.mode !== "play" || !G.render.project) { show("none"); return; }
@@ -661,7 +662,7 @@
     const col = tgt.color || "#fff"; if (A.col !== col) { A.col = col; el.arrow.style.color = col; }
     const pos = `translate(${Math.round(Wd / 2 + Math.cos(ang) * k)}px,${Math.round(Hd / 2 + Math.sin(ang) * k)}px)`; if (A.pos !== pos) { A.pos = pos; el.arrow.style.transform = pos; }
     const rot = Math.round((ang + Math.PI / 2) * 50) / 50; if (A.rot !== rot) { A.rot = rot; A.svg.style.transform = `rotate(${rot}rad)`; }
-    const txt = d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d / 5) * 5 + " m"; if (A.text !== txt) { A.text = txt; A.txt.textContent = txt; }
+    const txt = G.ui.fmtDist(d); if (A.text !== txt) { A.text = txt; A.txt.textContent = txt; }
   };
   const arrowState = {};
 
