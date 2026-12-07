@@ -228,7 +228,7 @@
   function groundPatterns() {
     const pat = (base, cols, n, r, sz = 64) => { const c = document.createElement("canvas"); c.width = c.height = sz; const x = c.getContext("2d"); x.fillStyle = base; x.fillRect(0, 0, sz, sz); speck(x, sz, cols, n, r); return c; };
     patSrc = {
-      [TT.GRASS]: pat("#3f7d3a", ["#356b31", "#4c9145", "#2e5e2a", "#5aa04f"], 260, 1.4), [TT.PARK]: pat("#468a3f", ["#3a7735", "#56a14c", "#6bb35e"], 260, 1.5),
+      [TT.GRASS]: pat("#4a7a3c", ["#3f6c33", "#5a8c47", "#365e2c", "#6b9650", "#7a8a4a"], 320, 1.4), [TT.PARK]: pat("#468a3f", ["#3a7735", "#56a14c", "#6bb35e"], 260, 1.5),
       [TT.SAND]: pat("#e6d3a3", ["#d9c28c", "#f0e2bd", "#cdb37a"], 200, 1), [TT.ROAD]: pat("#2c2f36", ["#25282e", "#353840", "#1f2227"], 300, 0.9),
       [TT.WALK]: pat("#9a9ca3", ["#8c8e95", "#a8aab0"], 80, 1), [TT.PLAZA]: pat("#a59f96", ["#968f86", "#b5afa6"], 80, 1),
       [TT.LOT]: pat("#4a4d54", ["#3f4249", "#565961"], 220, 1), [TT.PARKING]: pat("#33363d", ["#2b2e34", "#3b3e45"], 200, 1),
@@ -245,7 +245,7 @@
   function paintGround(g, x0, y0, x1, y1, detail) {
     const N = W.N, tAt = (tx, ty) => (tx < 0 || ty < 0 || tx >= N || ty >= N ? TT.WATER : W.tiles[ty * N + tx]);
     const pats = {}; for (const k in patSrc) pats[k] = detail ? g.createPattern(patSrc[k], "repeat") : null;
-    const flat = { [TT.GRASS]: "#3f7d3a", [TT.PARK]: "#468a3f", [TT.SAND]: "#e3cf9d", [TT.ROAD]: "#2c2f36", [TT.WALK]: "#9a9ca3", [TT.PLAZA]: "#a59f96", [TT.LOT]: "#4a4d54", [TT.PARKING]: "#33363d", [TT.DIRT]: "#c49a6c" };
+    const flat = { [TT.GRASS]: "#4a7a3c", [TT.PARK]: "#468a3f", [TT.SAND]: "#e3cf9d", [TT.ROAD]: "#2c2f36", [TT.WALK]: "#9a9ca3", [TT.PLAZA]: "#a59f96", [TT.LOT]: "#4a4d54", [TT.PARKING]: "#33363d", [TT.DIRT]: "#c49a6c" };
     const tx0 = Math.max(0, Math.floor(x0 / T) - 1), ty0 = Math.max(0, Math.floor(y0 / T) - 1), tx1 = Math.min(N - 1, Math.ceil(x1 / T)), ty1 = Math.min(N - 1, Math.ceil(y1 / T));
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       const t = tAt(tx, ty); if (t === TT.WATER) continue;
@@ -272,6 +272,27 @@
       }
     }
     const inR = (x, y, pad) => x > x0 - pad && x < x1 + pad && y > y0 - pad && y < y1 + pad;
+    // Large-scale variation, so the ground stops reading as flat colour: real grass has drier and lusher patches and
+    // goes bare where people walk along its edge; pavements pick up grime. Soft blobs, seeded per tile like the wear below.
+    const isGrass = (k) => k === TT.GRASS || k === TT.PARK, paved = (k) => k === TT.WALK || k === TT.PLAZA || k === TT.ROAD;
+    const blob = (x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); };
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      const t = tAt(tx, ty), rr = mulberry32(tx * 4337 + ty * 92821 + 17), X = tx * T, Y = ty * T;
+      if (isGrass(t)) {
+        if (rr() < 0.55) blob(X + rr() * T, Y + rr() * T, 40 + rr() * 70, rr() < 0.55 ? "rgba(176,168,92,0.3)" : "rgba(24,58,22,0.32)"); // dry / lush patch
+        g.fillStyle = "rgba(122,104,74,0.32)"; // trodden, earthy strip where the grass meets a pavement
+        if (paved(tAt(tx + 1, ty))) g.fillRect(X + T - 5, Y, 5, T);
+        if (paved(tAt(tx - 1, ty))) g.fillRect(X, Y, 5, T);
+        if (paved(tAt(tx, ty + 1))) g.fillRect(X, Y + T - 5, T, 5);
+        if (paved(tAt(tx, ty - 1))) g.fillRect(X, Y, T, 5);
+      } else if (t === TT.PLAZA) { // laid stone: 4x4 slabs a tile, each a slightly different shade, with dark joints
+        for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const v = rr(); g.fillStyle = v < 0.5 ? `rgba(60,52,44,${(0.03 + v * 0.1).toFixed(3)})` : `rgba(255,250,240,${((v - 0.5) * 0.14).toFixed(3)})`; g.fillRect(X + i * 16, Y + j * 16, 16, 16); }
+        g.strokeStyle = "rgba(40,36,32,0.22)"; g.lineWidth = 1.2; g.beginPath();
+        for (let k = 0; k <= 64; k += 16) { g.moveTo(X + k, Y); g.lineTo(X + k, Y + T); g.moveTo(X, Y + k); g.lineTo(X + T, Y + k); }
+        g.stroke();
+        if (rr() < 0.45) blob(X + rr() * T, Y + rr() * T, 20 + rr() * 34, "rgba(44,38,30,0.2)"); // grime
+      } else if (t === TT.WALK && rr() < 0.4) blob(X + rr() * T, Y + rr() * T, 18 + rr() * 30, "rgba(40,36,30,0.2)"); // grime
+    }
     // worn asphalt: patch repairs, cracks, manhole covers (seeded per tile, so a chunk always repaints the same)
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       if (tAt(tx, ty) !== TT.ROAD) continue;
