@@ -66,7 +66,9 @@ with sync_playwright() as p:
         const t0 = performance.now(); G.ukWorld._rebuild(); const ms = performance.now() - t0;
         return { reach: q.length / N.length, routes: ok / Math.max(1, tries), ms }; })()""")
     check("road network is joined across tile seams (85%+ reachable)", cn["reach"] >= 0.85 and cn["routes"] >= 0.85, cn)
-    check("road graph rebuild is quick (< 250 ms)", cn["ms"] < 250, cn)
+    check("full road graph rebuild (tests only) under 250 ms", cn["ms"] < 250, cn)
+    sl = pg.evaluate("G.ukWorld._slice()")
+    check("graph building in play never takes > 16 ms of one frame (no stutter)", 0 < sl < 16, sl)
     # ---- stage 3: places at real spots ----
     print("  poi classes:", {k: v for k, v in sorted(pg.evaluate("G.ukWorld.poiCounts()").items(), key=lambda kv: -kv[1])[:12]})
     pl = pg.evaluate("G.ukWorld.places()")

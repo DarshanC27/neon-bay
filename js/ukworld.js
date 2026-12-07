@@ -189,7 +189,7 @@
 
   // ---------- streaming, placing the player, recentring ----------
   function shiftAll(dx, dy) { // move the player, every vehicle and person, the tiles and the collision hash by (dx, dy)
-    OX += dx; OY += dy;
+    OX += dx; OY += dy; shiftN++;
     for (const t of tiles.values()) if (t.group) t.group.position.add(new THREE.Vector3(dx, 0, dy));
     const mv = (e) => { if (e) { e.x += dx; e.y += dy; } };
     mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
@@ -202,21 +202,25 @@
   // Built from the loaded tiles' road lines. Vertices shared by two roads are junctions (also across tile edges);
   // in between, a vertex is kept every ~15 m so curves stay smooth but segments stay long enough for the AI.
   // One-way streets only get the forward edge. UK traffic keeps LEFT (W.LANE_SIDE = -1).
-  let RN = [], rgDirty = false, rgAt = -9;
+  let RN = [], rgDirty = false, rgAt = -9, rgJob = null, rgShift = 0, shiftN = 0, rgSlice = 0;
+  function buildGraph() { const job = graphJob(); while (!job.next().done); } // all at once (tests)
   const RCELL = 300, rgrid = new Map(), JK = 10, KEEP = 90;
   function rgHash() {
     rgrid.clear();
     for (const n of RN) { const k = Math.floor(n.x / RCELL) * 65536 + Math.floor(n.y / RCELL); let a = rgrid.get(k); if (!a) rgrid.set(k, (a = [])); a.push(n); }
   }
-  function buildGraph() {
+  // Built as a generator: update() runs it a few milliseconds per frame (it yields between chunks), so loading new
+  // tiles never freezes a frame. The finished graph replaces the old one in one step at the end.
+  function* graphJob() {
     const lines = [];
     for (const t of tiles.values()) {
       if (!t.ready) continue; const gx = t.group.position.x, gy = t.group.position.z;
       for (const rd of t.roadLines) { const p = rd.p, pts = []; for (let i = 0; i < p.length; i += 2) pts.push(gx + p[i] * S, gy + p[i + 1] * S); lines.push({ rd, pts }); }
     }
-    const vkey = (x, y) => Math.round(x / JK) + "," + Math.round(y / JK);
+    const vkey = (x, y) => (Math.round(x / JK) + 1e5) * 2e5 + Math.round(y / JK) + 1e5; // numeric: much faster than strings
     const count = new Map(); // how many road lines touch a point: 2+ = junction
-    for (const L of lines) { const seen = new Set(); for (let i = 0; i < L.pts.length; i += 2) { const k = vkey(L.pts[i], L.pts[i + 1]); if (!seen.has(k)) { seen.add(k); count.set(k, (count.get(k) || 0) + 1); } } }
+    yield;
+    for (let q = 0; q < lines.length; q++) { if (q % 500 === 499) yield; const L = lines[q], seen = new Set(); for (let i = 0; i < L.pts.length; i += 2) { const k = vkey(L.pts[i], L.pts[i + 1]); if (!seen.has(k)) { seen.add(k); count.set(k, (count.get(k) || 0) + 1); } } }
     const nodes = [], byKey = new Map();
     const nodeAt = (x, y, rd, li) => {
       const k = vkey(x, y); let n = byKey.get(k);
@@ -227,8 +231,9 @@
       return n;
     };
     const link = (a, b) => { if (a !== b && !a.nb.includes(b.id)) a.nb.push(b.id); }, edges = [];
-    lines.forEach(({ rd, pts }, li) => {
-      const keep = [0]; let acc = 0;
+    for (let li = 0; li < lines.length; li++) {
+      if (li % 400 === 399) yield;
+      const { rd, pts } = lines[li], keep = [0]; let acc = 0;
       for (let i = 2; i < pts.length; i += 2) {
         acc += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
         if (i === pts.length - 2 || acc >= KEEP || count.get(vkey(pts[i], pts[i + 1])) > 1) { keep.push(i); acc = 0; }
@@ -240,7 +245,8 @@
         if (rd.one >= 0) link(a, b); // OSM oneway: 1 = along the line, -1 = against it
         if (rd.one <= 0) link(b, a);
       }
-    });
+    }
+    yield;
     // Loose ends. Vector tiles (1) cut each road a little past the tile edge, so the halves of a road crossing a seam
     // overlap instead of sharing a vertex, and (2) simplify shapes, which can drop the shared vertex where a side
     // street meets a main road. Either way the road would never join the network (half the map unreachable).
@@ -248,11 +254,13 @@
     // is mid-segment, the segment is split there (keeping its one-way direction).
     const SNAP = 72, EC = 120, eg = new Map(), ek = (i, j) => i * 65536 + j;
     const addEdge = (e) => { for (let i = Math.floor(Math.min(e.a.x, e.b.x) / EC); i <= Math.floor(Math.max(e.a.x, e.b.x) / EC); i++) for (let j = Math.floor(Math.min(e.a.y, e.b.y) / EC); j <= Math.floor(Math.max(e.a.y, e.b.y) / EC); j++) { let l = eg.get(ek(i, j)); if (!l) eg.set(ek(i, j), (l = [])); l.push(e); } };
-    edges.forEach(addEdge);
+    for (let q = 0; q < edges.length; q++) { if (q % 2500 === 2499) yield; addEdge(edges[q]); }
     const crossesWall = (x0, y0, x1, y1) => { for (const f of [0.25, 0.5, 0.75]) if (W.pointBlocked(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 2)) return true; return false; }; // never join through a building
     const swap = (from, oldId, nu) => { const k = from.nb.indexOf(oldId); if (k >= 0) from.nb[k] = nu.id; };
-    for (const n of nodes.slice()) {
-      if (n.deg !== 1) continue;
+    const loose = nodes.filter((n) => n.deg === 1);
+    for (let q = 0; q < loose.length; q++) {
+      if (q % 120 === 119) yield;
+      const n = loose[q];
       let best = null, bd = SNAP, bk = 0;
       for (let i = Math.floor((n.x - SNAP) / EC); i <= Math.floor((n.x + SNAP) / EC); i++) for (let j = Math.floor((n.y - SNAP) / EC); j <= Math.floor((n.y + SNAP) / EC); j++) {
         const l = eg.get(ek(i, j)); if (l) for (const e of l) {
@@ -273,24 +281,31 @@
       }
       link(n, m); link(m, n); n.deg++; m.deg++;
     }
-    for (const n of nodes) { // the end of the loaded map (or a one-way dead end): allow a U-turn instead of stranding cars
-      if (!n.nb.length) for (const m of nodes) if (m.nb.includes(n.id)) { n.nb.push(m.id); break; }
-    }
+    yield;
+    const pred = new Int32Array(nodes.length).fill(-1); for (const n of nodes) for (const m of n.nb) pred[m] = n.id;
+    for (const n of nodes) if (!n.nb.length && pred[n.id] >= 0) n.nb.push(pred[n.id]); // end of the loaded map / one-way dead end: U-turn instead of stranding cars
+    yield;
     for (const n of nodes) delete n.L;
+    yield;
     // traffic lights where main roads meet: real junctions of 3+ ways (2+ main), at most one set per ~60 m (dual
     // carriageways and slip lanes make clusters of junction nodes; one light each would stop traffic every few metres)
-    const lit = [];
+    const litG = new Map(), LC = 360;
     for (const n of nodes.filter((m) => m.deg >= 3 && m.rank >= 5).sort((a, b) => b.rank - a.rank || b.deg - a.deg)) {
-      if (lit.some((m) => Math.abs(m.x - n.x) + Math.abs(m.y - n.y) < 360)) continue;
-      n.sig = { off: ((n.id * 7) % 10) * 1.9 }; lit.push(n);
+      const ci = Math.floor(n.x / LC), cj = Math.floor(n.y / LC); let near = false;
+      for (let i = ci - 1; i <= ci + 1 && !near; i++) for (let j = cj - 1; j <= cj + 1 && !near; j++) { const a = litG.get(i * 65536 + j); if (a) near = a.some((m) => Math.abs(m.x - n.x) + Math.abs(m.y - n.y) < LC); }
+      if (near) continue;
+      n.sig = { off: ((n.id * 7) % 10) * 1.9 }; const k = ci * 65536 + cj; let a = litG.get(k); if (!a) litG.set(k, (a = [])); a.push(n);
     }
-    RN = nodes; W.nodes = nodes; W.signals = nodes.filter((n) => n.sig); rgHash(); placePlaces();
+    yield;
+    RN = nodes; W.nodes = nodes; W.signals = nodes.filter((n) => n.sig); rgHash();
     // every car on the old graph moves to the nearest new edge that points the way it is facing
     for (const c of G.cars) {
       if (!c.ai) continue;
       if (c.ai.path) c.ai.path = null;
       if (c.driver === "ai" && c.ai.from !== undefined) anchor(c);
     }
+    yield;
+    placePlaces();
   }
   function anchor(c) {
     const n = nearestNode(c.x, c.y); if (!n || !n.nb.length) return;
@@ -392,7 +407,11 @@
       let dropped = false;
       for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { dispose(t); tiles.delete(t.key); dropped = true; }
       if (dropped) rehash();
-      if (rgDirty && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; buildGraph(); } // at most once a second
+      if (rgDirty && !rgJob && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; } // at most once a second
+      if (rgJob) { // a few ms per frame; a recentre mid-build makes its coordinates stale, so it starts again
+        if (rgShift !== shiftN) { rgJob = null; rgDirty = true; }
+        else { const t0 = performance.now(); let k = 0; while (rgJob && performance.now() - t0 < 2) { if (rgJob.next().done) rgJob = null; k++; } rgSlice = Math.max(rgSlice, performance.now() - t0); }
+      }
       if (!placed) { // first time the tiles under the player are in: put them on the nearest real road
         const here = tiles.get(cx + "/" + cy);
         if (here && here.ready) { const rd = nearestRoad(tgt.x, tgt.y); if (rd) { placed = true;
@@ -402,6 +421,8 @@
     },
     hasRoads() { return RN.length > 0; },
     _rebuild() { buildGraph(); }, // tests: time a graph rebuild
+    _chunks() { const job = graphJob(), out = []; for (;;) { const t = performance.now(), r = job.next(); out.push(Math.round(performance.now() - t)); if (r.done) break; } return out.join(' '); },
+    _slice() { const v = rgSlice; rgSlice = 0; return v; }, // tests: longest per-frame slice of graph building since last asked
     // every place on the real map for the minimap / full map (js/ui.js): game places and the real services found
     places() { const out = []; for (const k in W.pois) { const o = W.pois[k]; if (o.x > -1e6) out.push({ x: o.x, y: o.y, kind: k, name: o.name, icon: o.icon, color: o.color }); }
       for (const k of ["bank", "casino", "hideout"]) { const o = W.places[k]; if (o && o.x > -1e6) out.push({ x: o.x, y: o.y, kind: k, name: k.toUpperCase() }); } return out; },
