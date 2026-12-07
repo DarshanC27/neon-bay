@@ -59,6 +59,7 @@ with sync_playwright() as p:
     # --- performance over 5s of driving downtown at night ---
     js(pg, "G.debug.setTime(23)"); js(pg, "(() => { const c = G.cars.find(c => c.parked); G.player.x = c.x; G.player.y = c.y; })()"); pg.keyboard.press("KeyF"); time.sleep(0.2)
     pg.keyboard.down("KeyW"); time.sleep(5); pg.keyboard.up("KeyW")
+    check("ferris wheel batched", 0 < js(pg, "G.spectacle.wheelDraws()") <= 8, f"meshes={js(pg, 'G.spectacle.wheelDraws()')}")
     check("fps >= 40", js(pg, "G.fps") >= 40 * FPSK, f"fps={js(pg, 'G.fps')} cars={js(pg, 'G.cars.length')} peds={js(pg, 'G.peds.length')}")
     check("no runtime error", js(pg, "G.lastError") is None)
     b.close()

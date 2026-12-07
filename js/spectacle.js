@@ -21,31 +21,45 @@
   // ---------- ferris wheel on Sunset Beach ----------
   function buildWheel() {
     const g = new THREE.Group(); g.position.set(92.3 * T, 0, 30 * T); scene.add(g);
-    const steel = mat("#d9dde6", { metalness: 0.7, roughness: 0.3 });
-    for (const z of [-26, 26]) for (const s of [-1, 1]) { // A-frame legs
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(6, 200, 6), steel); leg.position.set(0, 95, z); leg.rotation.x = 0; leg.rotation.z = 0; leg.rotation.y = 0;
-      leg.position.x = s * 40; leg.rotation.z = -s * 0.2; g.add(leg);
-    }
+    // Drawn in 6 calls: the fixed parts are baked into one mesh each (legs, and the turning rims + spokes), and the
+    // 16 cabins, 16 roofs and 48 bulbs are one instanced mesh each. (Built from separate meshes it was ~100 draws.)
+    const steel = mat("#d9dde6", { metalness: 0.7, roughness: 0.3 }), merge = G.render.mergeParts, d = new THREE.Object3D();
+    const M = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => { d.position.set(x, y, z); d.rotation.set(rx, ry, rz); d.scale.setScalar(s); d.updateMatrix(); return d.matrix; }; // shared: setMatrixAt copies it, the bake clones it
+    const legGeo = new THREE.BoxGeometry(6, 200, 6), legs = [];
+    for (const z of [-26, 26]) for (const s of [-1, 1]) legs.push({ geo: legGeo, matrix: M(s * 40, 95, z, 0, 0, -s * 0.2).clone() }); // A-frame legs
+    g.add(new THREE.Mesh(merge(legs), steel));
     const hub = new THREE.Group(); hub.position.set(0, 190, 0); g.add(hub);
-    const R = 150, N = 16;
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 3.5, 8, 72), steel); rim.rotation.y = Math.PI / 2; hub.add(rim);
-    const rim2 = rim.clone(); rim2.scale.setScalar(0.62); hub.add(rim2);
-    const gondolas = [], bulbs = [];
+    const R = 150, N = 16, NB = 48;
+    const rimGeo = new THREE.TorusGeometry(R, 3.5, 8, 72), spokeGeo = new THREE.BoxGeometry(2.5, R, 2.5);
+    const frame = [{ geo: rimGeo, matrix: M(0, 0, 0, 0, Math.PI / 2).clone() }, { geo: rimGeo, matrix: M(0, 0, 0, 0, Math.PI / 2, 0, 0.62).clone() }];
+    const anchors = [];
     for (let k = 0; k < N; k++) {
       const a = (k / N) * TAU;
-      const sp = new THREE.Mesh(new THREE.BoxGeometry(2.5, R, 2.5), steel); sp.position.set(0, Math.sin(a) * R / 2, Math.cos(a) * R / 2); sp.rotation.x = -a + Math.PI / 2; hub.add(sp);
-      const gd = new THREE.Group(); gd.position.set(0, Math.sin(a) * R, Math.cos(a) * R);
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(22, 18, 18), mat(["#ff3df2", "#22d3ee", "#ffd60a", "#19f5a0"][k % 4])); cab.position.y = -14; gd.add(cab);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(15, 8, 4), mat("#ffffff")); roof.position.y = -1; roof.rotation.y = Math.PI / 4; gd.add(roof);
-      hub.add(gd); gondolas.push(gd);
+      frame.push({ geo: spokeGeo, matrix: M(0, Math.sin(a) * R / 2, Math.cos(a) * R / 2, -a + Math.PI / 2).clone() });
+      anchors.push([Math.sin(a) * R, Math.cos(a) * R]); // where each cabin hangs, in the hub's turning frame (y, z)
     }
-    for (let k = 0; k < 48; k++) {
-      const a = (k / 48) * TAU, b = new THREE.Mesh(new THREE.SphereGeometry(3.2, 8, 6), glowMat(0xffffff));
-      b.position.set(4, Math.sin(a) * R, Math.cos(a) * R); hub.add(b); bulbs.push(b);
-    }
+    hub.add(new THREE.Mesh(merge(frame), steel));
+    // cabins hang level, so they live in the (non-turning) wheel group and move round the circle each frame
+    const cabs = new THREE.InstancedMesh(new THREE.BoxGeometry(22, 18, 18), mat("#ffffff"), N), roofs = new THREE.InstancedMesh(new THREE.ConeGeometry(15, 8, 4), mat("#ffffff"), N);
+    const cols = ["#ff3df2", "#22d3ee", "#ffd60a", "#19f5a0"].map((c) => new THREE.Color(c));
+    for (let k = 0; k < N; k++) cabs.setColorAt(k, cols[k % 4]);
+    const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(3.2, 8, 6), glowMat(0xffffff), NB);
+    for (let k = 0; k < NB; k++) { const a = (k / NB) * TAU; bulbs.setMatrixAt(k, M(4, Math.sin(a) * R, Math.cos(a) * R)); bulbs.setColorAt(k, cols[0]); }
+    hub.add(bulbs); g.add(cabs, roofs);
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(130, 32), new THREE.MeshBasicMaterial({ map: textTex("BAY EYE", "#ff3df2"), transparent: true, toneMapped: false }));
     sign.position.set(-46, 22, 0); sign.rotation.y = -Math.PI / 2; g.add(sign);
-    wheel = { g, hub, gondolas, bulbs };
+    wheel = { g, hub, cabs, roofs, bulbs, anchors, M, col: new THREE.Color(), bulbT: 0 };
+    placeCabins(0);
+    cabs.computeBoundingSphere(); roofs.computeBoundingSphere(); bulbs.computeBoundingSphere(); // the cabins stay on this circle as it turns
+  }
+  S.wheelDraws = () => { let n = 0; if (wheel) wheel.g.traverse((o) => { if (o.isMesh) n++; }); return n; }; // tests: the wheel must stay a handful of draws
+  function placeCabins(turn) {
+    const { cabs, roofs, anchors, M } = wheel, c = Math.cos(turn), s = Math.sin(turn);
+    for (let k = 0; k < anchors.length; k++) { // rotate the hanging point about the hub's x axis, then hang the cabin below it
+      const y = anchors[k][0], z = anchors[k][1], wy = 190 + y * c - z * s, wz = y * s + z * c;
+      cabs.setMatrixAt(k, M(0, wy - 14, wz)); roofs.setMatrixAt(k, M(0, wy - 1, wz, 0, Math.PI / 4));
+    }
+    cabs.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
   }
   function textTex(text, color, w = 512, h = 128) {
     const [c, g] = canvas(w, h);
@@ -194,8 +208,12 @@
     const n01 = dark();
     // ferris wheel
     wheel.hub.rotation.x = time * 0.12;
-    for (const gd of wheel.gondolas) gd.rotation.x = -wheel.hub.rotation.x; // keep cabins upright
-    wheel.bulbs.forEach((b, k) => { const on = n01 > 0.15 ? (Math.floor(time * 6 + k / 3) % 3 === 0 ? 1 : 0.35) : 0.15; b.material.color.setHSL(((k / 48) + time * 0.08) % 1, 1, 0.35 + on * 0.35); });
+    placeCabins(wheel.hub.rotation.x); // cabins go round with the hub but stay level
+    if ((wheel.bulbT -= dt) <= 0) { // the chasing rainbow only needs ~15 updates a second
+      wheel.bulbT = 1 / 15; const b = wheel.bulbs, c = wheel.col, n = b.count;
+      for (let k = 0; k < n; k++) { const on = n01 > 0.15 ? (Math.floor(time * 6 + k / 3) % 3 === 0 ? 1 : 0.35) : 0.15; b.setColorAt(k, c.setHSL(((k / n) + time * 0.08) % 1, 1, 0.35 + on * 0.35)); }
+      b.instanceColor.needsUpdate = true;
+    }
     // blimp
     const bt = time * 0.018; blimp.g.position.set(CENTER + Math.cos(bt) * 2100, 640 + Math.sin(time * 0.3) * 18, CENTER + Math.sin(bt) * 1700);
     blimp.g.rotation.y = -Math.atan2(Math.cos(bt) * 1700, -Math.sin(bt) * 2100) + Math.PI; // nose along the path
