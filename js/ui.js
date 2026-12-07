@@ -110,13 +110,57 @@
     U.updateDialog(dt);
   };
 
+  // ---------- real UK map (?world=uk): drawn from the live road graph (W.nodes) and building walls ----------
+  // The UK is far bigger than any picture, so a 12k-unit square around the player is painted and repainted when the
+  // player nears its edge, the world recentres, or more of the road graph has loaded.
+  const UKM = { img: null, x0: 0, y0: 0, span: 12288, key: "", t: -9 };
+  const ROADCOL = ["#5a5f69", "#5a5f69", "#6b707a", "#8a8f99", "#a9adb5", "#c9b98a", "#d9b56a", "#e3a55a", "#e98f4e"]; // by OSM rank: minor grey to motorway orange
+  const ukKey = () => { const n = W.nodes; return n && n.length ? n.length + ":" + Math.round(n[0].x) + ":" + Math.round(n[0].y) : ""; };
+  function ukEdges(x0, y0, x1, y1, each) { // every road edge with an end inside the box
+    const N = W.nodes; if (!N) return;
+    for (const n of N) { if (!n.nb) continue; for (const id of n.nb) { if (id < n.id) continue; const m = N[id]; if (!m) continue;
+      if ((n.x < x0 && m.x < x0) || (n.x > x1 && m.x > x1) || (n.y < y0 && m.y < y0) || (n.y > y1 && m.y > y1)) continue;
+      each(n, m, Math.max(n.rank || 0, m.rank || 0)); } }
+  }
+  function ukPaint(g, x0, y0, sc, w, h, walls) {
+    g.fillStyle = "#1b1f26"; g.fillRect(0, 0, w, h);
+    const x1 = x0 + w / sc, y1 = y0 + h / sc;
+    if (walls && W.query) { // building outlines, filled darker grey blocks read like the city map in big open-world games
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; g.beginPath();
+      for (const q of W.query(cx, cy, Math.max(x1 - x0, y1 - y0) / 2)) { g.moveTo((q.x0 - x0) * sc, (q.y0 - y0) * sc); g.lineTo((q.x1 - x0) * sc, (q.y1 - y0) * sc); }
+      g.strokeStyle = "#3d4450"; g.lineWidth = 1; g.stroke();
+    }
+    const byRank = []; ukEdges(x0, y0, x1, y1, (a, b, r) => (byRank[r] = byRank[r] || []).push(a, b));
+    g.lineCap = "round"; g.lineJoin = "round";
+    for (let r = 0; r < byRank.length; r++) { const L = byRank[r]; if (!L) continue;
+      g.beginPath(); for (let i = 0; i < L.length; i += 2) { g.moveTo((L[i].x - x0) * sc, (L[i].y - y0) * sc); g.lineTo((L[i + 1].x - x0) * sc, (L[i + 1].y - y0) * sc); }
+      g.strokeStyle = ROADCOL[Math.min(r, ROADCOL.length - 1)]; g.lineWidth = Math.max(1, (walls ? 1.6 + r * 0.75 : 0.5 + r * 0.35) * sc * 8); g.stroke(); }
+  }
+  function ukMapFor(x, y) {
+    const k = ukKey(), half = UKM.span / 2, edge = 3000;
+    const stale = !UKM.img || x < UKM.x0 + edge || y < UKM.y0 + edge || x > UKM.x0 + UKM.span - edge || y > UKM.y0 + UKM.span - edge || (k !== UKM.key && G.time - UKM.t > 2);
+    if (!stale) return UKM;
+    if (!UKM.img) { UKM.img = document.createElement("canvas"); UKM.img.width = UKM.img.height = UKM.span * MS; }
+    UKM.x0 = x - half; UKM.y0 = y - half; UKM.key = k; UKM.t = G.time;
+    ukPaint(UKM.img.getContext("2d"), UKM.x0, UKM.y0, MS, UKM.img.width, UKM.img.height, true);
+    return UKM;
+  }
+  // distance text: the real UK map is true scale (6 game units = 1 m); the grid city has always shown units as metres
+  U.fmtDist = (d) => { const m = G.UK ? d / 6 : d; return m >= 1000 ? (m / 1000).toFixed(1) + " km" : Math.round(m / 10) * 10 + " m"; };
+  U.onMap = (t) => onMap(t);
+  U.ukMapInfo = () => ({ x0: UKM.x0, y0: UKM.y0, key: UKM.key, painted: !!UKM.img });
+
   // ---------- GPS ----------
+  // UK mode: only markers placed on the real map (flagged uk: true by stages 3 and 5) and the player's own waypoint;
+  // the grid city's missions, races and shops have no meaning on real streets until they are re-anchored
+  const onMap = (t) => !!t && (!G.UK || t.uk || t === G.state.waypoint);
   function gpsTarget() {
     const m = G.missions.active;
-    if (m) { const mk = G.missions.markers().find((k) => k.main); if (mk) return mk; }
-    return G.state.waypoint;
+    if (m) { const mk = G.missions.markers().find((k) => k.main); if (mk && onMap(mk)) return mk; }
+    return onMap(G.state.waypoint) ? G.state.waypoint : null;
   }
   function drawMinimap(dt) {
+    if (G.UK && mm.style.display === "none") { mm.style.display = ""; const gd = $("gpsdist"); if (gd) gd.style.display = ""; } // stage 1 hid them until this map existed
     const S = mm.width, R = S / 2, scale = 0.13, tgt = gpsTarget();
     routeT -= dt;
     if (tgt && routeT <= 0) { routeT = 0.5; routePts = W.route(P.x, P.y, tgt.x, tgt.y); }
@@ -125,8 +169,9 @@
     mmc.setTransform(1, 0, 0, 1, 0, 0); mmc.clearRect(0, 0, S, S);
     mmc.save(); mmc.beginPath(); mmc.arc(R, R, R - 4, 0, TAU); mmc.clip();
     mmc.fillStyle = "#0b3d5c"; mmc.fillRect(0, 0, S, S);
-    mmc.translate(R, R); mmc.rotate(rot); mmc.scale(scale / MS, scale / MS); mmc.translate(-P.x * MS, -P.y * MS);
-    mmc.drawImage(mapImg, 0, 0);
+    mmc.translate(R, R); mmc.rotate(rot); mmc.scale(scale / MS, scale / MS);
+    if (G.UK) { const M = ukMapFor(P.x, P.y); mmc.translate(-(P.x - M.x0) * MS, -(P.y - M.y0) * MS); mmc.drawImage(M.img, 0, 0); }
+    else { mmc.translate(-P.x * MS, -P.y * MS); mmc.drawImage(mapImg, 0, 0); }
     mmc.setTransform(1, 0, 0, 1, 0, 0);
     const toMM = (x, y) => { const dx = (x - P.x) * scale, dy = (y - P.y) * scale, c = Math.cos(rot), s = Math.sin(rot); return [R + dx * c - dy * s, R + dx * s + dy * c]; };
     if (routePts.length > 1) {
@@ -154,14 +199,14 @@
     };
     // the important blips go first so they claim their spot before the optional ones
     const mk = G.missions.markers();
-    for (const k of mk) if (!k.dim && (k.main || k.urgent)) blip(k.x, k.y, k.icon, k.color, true, true);
+    for (const k of mk) if (!k.dim && onMap(k) && (k.main || k.urgent)) blip(k.x, k.y, k.icon, k.color, true, true);
     if (G.state.waypoint && !G.missions.active) blip(G.state.waypoint.x, G.state.waypoint.y, "📍", "#c77dff", true, true);
     // in free roam the next campaign mission is the one thing worth pinning to the rim
     const nxt = !G.missions.active && G.campaign && G.campaign.available()[0];
-    if (nxt) blip(nxt.x, nxt.y, nxt.icon, nxt.color, true, true);
+    if (nxt && onMap(nxt)) blip(nxt.x, nxt.y, nxt.icon, nxt.color, true, true);
     if (mode !== "mission") {
-      for (const k of mk) if (!k.dim && !k.main && !k.urgent && !(nxt && k.x === nxt.x && k.y === nxt.y)) blip(k.x, k.y, k.icon, k.color, false, false);
-      for (const k of G.missions.shops()) blip(k.x, k.y, k.icon, k.color, false, false);
+      for (const k of mk) if (!k.dim && onMap(k) && !k.main && !k.urgent && !(nxt && k.x === nxt.x && k.y === nxt.y)) blip(k.x, k.y, k.icon, k.color, false, false);
+      for (const k of G.missions.shops()) if (onMap(k)) blip(k.x, k.y, k.icon, k.color, false, false);
     }
     if (G.net) G.net.drawMinimap(mmc, toMM, R);
     // player arrow
@@ -172,8 +217,7 @@
     const [nx, ny] = (() => { const c = Math.cos(rot), s = Math.sin(rot); return [R + (-(R - 12)) * -s, R + (-(R - 12)) * c]; })();
     mmc.fillStyle = "#ff4d6d"; mmc.font = "bold 12px Bahnschrift"; mmc.textAlign = "center"; mmc.textBaseline = "middle"; mmc.fillText("N", nx, ny);
     mmc.strokeStyle = "rgba(255,255,255,0.35)"; mmc.lineWidth = 3; mmc.beginPath(); mmc.arc(R, R, R - 4, 0, TAU); mmc.stroke();
-    const tg = tgt ? Math.round(dist(P.x, P.y, tgt.x, tgt.y) / 10) * 10 : 0;
-    setText("gpsdist", tgt ? `${tg >= 1000 ? (tg / 1000).toFixed(1) + " km" : tg + " m"}` : "");
+    setText("gpsdist", tgt ? U.fmtDist(dist(P.x, P.y, tgt.x, tgt.y)) : "");
   }
   function drawSpeedo() {
     const c = P.car; setClass("speedoWrap", "on", !!c);
@@ -219,11 +263,17 @@
   function drawMap() {
     const cvs = $("mapCanvas"), Wd = innerWidth, Hd = innerHeight;
     cvs.width = Wd; cvs.height = Hd;
-    const g = cvs.getContext("2d"), size = Math.min(Wd, Hd) - 80, ox = (Wd - size) / 2, oy = (Hd - size) / 2 + 10, sc = size / W.SIZE;
-    mapView = { ox, oy, sc };
+    const g = cvs.getContext("2d"), size = Math.min(Wd, Hd) - 80, ox = (Wd - size) / 2, oy = (Hd - size) / 2 + 10;
+    // UK: the loaded part of the real map (a ~4 km square of road graph) around the player; grid city: the whole city
+    let bx = 0, by = 0, span = W.SIZE;
+    if (G.UK) { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const n of W.nodes || []) { if (n.x < a) a = n.x; if (n.x > c) c = n.x; if (n.y < b) b = n.y; if (n.y > d) d = n.y; }
+      span = isFinite(a) ? Math.max(c - a, d - b, 3000) : 12000; bx = isFinite(a) ? (a + c) / 2 - span / 2 : P.x - span / 2; by = isFinite(b) ? (b + d) / 2 - span / 2 : P.y - span / 2; }
+    const sc = size / span;
+    mapView = { ox, oy, sc, bx, by, span };
     g.fillStyle = "rgba(4,6,14,0.92)"; g.fillRect(0, 0, Wd, Hd);
-    g.drawImage(mapImg, ox, oy, size, size);
-    const toS = (x, y) => [ox + x * sc, oy + y * sc];
+    if (G.UK) { g.save(); g.translate(ox, oy); g.beginPath(); g.rect(0, 0, size, size); g.clip(); ukPaint(g, bx, by, sc, size, size, false); g.restore(); }
+    else g.drawImage(mapImg, ox, oy, size, size);
+    const toS = (x, y) => [ox + (x - bx) * sc, oy + (y - by) * sc];
     const tgt = gpsTarget();
     if (tgt) { const pts = W.route(P.x, P.y, tgt.x, tgt.y); g.strokeStyle = "#c77dff"; g.lineWidth = 4; g.beginPath(); pts.forEach((p, i) => { const [x, y] = toS(p.x, p.y); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
     g.textAlign = "center"; g.textBaseline = "middle";
@@ -233,23 +283,23 @@
       g.font = "14px 'Segoe UI Emoji'"; g.fillStyle = color; g.fillText(icon, sx, sy + 1);
       if (text) { g.font = "bold 12px Bahnschrift"; g.fillStyle = "#fff"; g.fillText(text, sx, sy + 24); }
     };
-    for (const k of G.missions.shops()) label(k.x, k.y, k.icon, k.color, k.label.replace(/^E: /, "").split(" (")[0]);
-    for (const k of G.missions.markers()) if (!k.dim) label(k.x, k.y, k.icon, k.color, k.label ? k.label.replace(/^E: /, "").split(" (")[0] : "");
-    if (G.state.waypoint) label(G.state.waypoint.x, G.state.waypoint.y, "📍", "#c77dff", "Waypoint");
+    for (const k of G.missions.shops()) if (onMap(k)) label(k.x, k.y, k.icon, k.color, k.label.replace(/^E: /, "").split(" (")[0]);
+    for (const k of G.missions.markers()) if (!k.dim && onMap(k)) label(k.x, k.y, k.icon, k.color, k.label ? k.label.replace(/^E: /, "").split(" (")[0] : "");
+    if (onMap(G.state.waypoint)) label(G.state.waypoint.x, G.state.waypoint.y, "📍", "#c77dff", "Waypoint");
     const got = W.tokens.filter((t) => t.got).length;
     const [px, py] = toS(P.x, P.y);
     g.save(); g.translate(px, py); g.rotate(P.a); g.fillStyle = "#fff"; g.shadowColor = "#fff"; g.shadowBlur = 10; g.beginPath(); g.moveTo(12, 0); g.lineTo(-8, 8); g.lineTo(-4, 0); g.lineTo(-8, -8); g.fill(); g.restore();
     g.textAlign = "center";
-    for (const c of W.CITIES) { const [x, y] = toS(c.cx, c.y0 - 120); g.font = "bold 18px Bahnschrift"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,0.85)"; g.strokeText(c.name.toUpperCase(), x, y); g.fillStyle = c.color; g.fillText(c.name.toUpperCase(), x, y); }
-    g.font = "bold 30px Bahnschrift"; g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText("THE BAY REGION", ox, oy - 26);
+    if (!G.UK) for (const c of W.CITIES) { const [x, y] = toS(c.cx, c.y0 - 120); g.font = "bold 18px Bahnschrift"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,0.85)"; g.strokeText(c.name.toUpperCase(), x, y); g.fillStyle = c.color; g.fillText(c.name.toUpperCase(), x, y); }
+    g.font = "bold 30px Bahnschrift"; g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(G.UK ? "LONDON" : "THE BAY REGION", ox, oy - 26);
     g.font = "14px Bahnschrift"; g.fillStyle = "#9aa3c7"; g.textAlign = "right";
     g.fillText(`Left-click: set waypoint · Right-click: clear · M / Esc: close · Neon tokens: ${got}/25`, ox + size, oy - 26);
   }
   function mapClick(e) {
     if (!mapView) return;
-    const x = (e.clientX - mapView.ox) / mapView.sc, y = (e.clientY - mapView.oy) / mapView.sc;
+    const x = mapView.bx + (e.clientX - mapView.ox) / mapView.sc, y = mapView.by + (e.clientY - mapView.oy) / mapView.sc;
     if (e.button === 2) G.state.waypoint = null;
-    else if (x > 0 && y > 0 && x < W.SIZE && y < W.SIZE) { G.state.waypoint = { x, y }; G.audio.sfx("click"); }
+    else if (x > mapView.bx && y > mapView.by && x < mapView.bx + mapView.span && y < mapView.by + mapView.span) { G.state.waypoint = { x, y }; G.audio.sfx("click"); }
     routeT = 0; drawMap();
   }
 
