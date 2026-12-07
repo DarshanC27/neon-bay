@@ -1906,7 +1906,7 @@
     sirenLights.forEach((l, i) => { const c = cops[i]; if (!c) { l.intensity = 0; return; } const on = Math.floor(time * 8) % 2 === 0; l.color.set(on ? 0xff2040 : 0x2070ff); l.intensity = 900 * (0.4 + n01); l.position.set(c.x, 26, c.y); });
     const pc = P.car;
     if (pc && n01 > 0.1 && !pc.wrecked) { const fx = Math.cos(pc.a), fy = Math.sin(pc.a); let hit = 220; for (let d = 25; d < 220; d += 15) { if (W.groundAt(pc.x + fx * d, pc.y + fy * d)[0] > 6) { hit = d; break; } }
-      playerSpot.intensity = 3500 * n01 * Math.min(1, Math.max(0.08, (hit - 20) / 160)); playerSpot.position.set(pc.x + fx * 20, 9 + pc.z, pc.y + fy * 20); playerSpot.target.position.set(pc.x + fx * 220, 0, pc.y + fy * 220); }
+      playerSpot.intensity = (G.UK ? 1200 : 3500) * n01 * Math.min(1, Math.max(0.08, (hit - 20) / 160)); playerSpot.position.set(pc.x + fx * 20, 9 + pc.z, pc.y + fy * 20); playerSpot.target.position.set(pc.x + fx * 220, 0, pc.y + fy * 220); }
     else playerSpot.intensity = 0;
   }
   // ----- people -----
@@ -2070,9 +2070,12 @@
   };
   const C = (h) => new THREE.Color(h);
   const SKY = { day: [C(0x3b8cff), C(0xbfe3ff)], dusk: [C(0x2a1b5a), C(0xff7b54)], night: [C(0x03040c), C(0x161c40)] };
+  // the real UK map gets a natural grade instead of the neon city's: a paler British sky, an amber (not pink) dusk,
+  // and a blue-grey night with neutral bounce light, so pavements are not lit lavender
+  if (new URLSearchParams(location.search).get("world") === "uk") { SKY.day = [C(0x5d8fd0), C(0xd6e2ec)]; SKY.dusk = [C(0x37405e), C(0xf0a870)]; SKY.night = [C(0x05070c), C(0x1b2330)]; }
   // scratch objects: the lighting runs every frame and must not allocate
   const L_ = { top: C(0), hor: C(0), grey: C(0), tmp: C(0), dir: new THREE.Vector3(), sdir: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), ctr: new THREE.Vector3(), fwd: new THREE.Vector3() };
-  const K_ = { greyD: C(0x5a6270), greyN: C(0x101420), dusk: C(0xff9a5c), white: C(0xffffff), noon: C(0xfff3e2), moon: C(0x9fb4ff), sunDisc: C(0xfff1c0), sunLow: C(0xff6a3d), sunGlow: C(0xffe2b0), Y: new THREE.Vector3(0, 1, 0) };
+  const K_ = { ukMoon: C(0x6f7a8a), greyD: C(0x5a6270), greyN: C(0x101420), dusk: C(0xff9a5c), white: C(0xffffff), noon: C(0xfff3e2), moon: C(0x9fb4ff), sunDisc: C(0xfff1c0), sunLow: C(0xff6a3d), sunGlow: C(0xffe2b0), Y: new THREE.Vector3(0, 1, 0) };
   // ---- shadows: one tight box around what the camera is looking at (bigger when flying high), snapped to whole
   // shadow-map texels so the edges do not swim as the camera moves ----
   let shadowHalf = 360, shadowEvery = 1, shadowTick = 0;
@@ -2110,7 +2113,8 @@
     sun.color.copy(sunUp ? K_.noon : K_.moon).lerp(K_.dusk, dusk * 0.7);
     // sky light: with image-based lighting on, the environment map supplies most of the ambient and the hemisphere light just fills in
     hemi.intensity = ((0.35 + dayK * 0.65) * (1 - rain * 0.3)) * (ibl ? 0.55 : 1) + G.state.flash * (G.settings.calm ? 0.4 : 3);
-    hemi.color.copy(hor).lerp(K_.white, 0.4); hemi.groundColor.set(n01 > 0.5 ? 0x2a1840 : 0x5a4e44);
+    hemi.color.copy(hor).lerp(K_.white, 0.4); hemi.groundColor.set(n01 > 0.5 ? (G.UK ? 0x1e2228 : 0x2a1840) : 0x5a4e44);
+    if (G.UK) hemi.color.lerp(K_.ukMoon, n01 * 0.7);
     renderer.toneMappingExposure = 1.05 + n01 * 0.25;
     stars.material.opacity = n01 * (1 - rain);
     const sd = L_.sdir.set(Math.cos(az), Math.max(0.02, el), Math.sin(az) * 0.6).normalize(), vis = el > -0.05;

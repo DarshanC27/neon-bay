@@ -262,7 +262,7 @@
     if (!heroLight) return;
     const h = HZ.LIST[P.hero], hr = G.state.hour, night = hr > 19.5 || hr < 6 ? 1 : hr > 17.5 ? (hr - 17.5) / 2 : hr < 7.5 ? (7.5 - hr) / 1.5 : 0;
     // (kept low: enough to read the suit, not enough to floodlight the pavement around the hero)
-    heroLight.color.set(h.color).lerp(WHITE, 0.45); heroLight.intensity = G.state.started && !P.car ? 520 * night + 60 : 0;
+    heroLight.color.set(h.color).lerp(WHITE, G.UK ? 0.9 : 0.45); heroLight.intensity = G.state.started && !P.car ? (G.UK ? 110 : 520) * night + (G.UK ? 20 : 60) : 0; // real UK map: a faint neutral fill (street lamps light the streets), not a coloured aura
     const cp = G.render.camera.position, hp = lightPos.set(P.x, (P.z || 0) + 14, P.y); heroLight.position.copy(hp).lerp(cp, Math.min(0.6, 30 / Math.max(1, hp.distanceTo(cp)))); heroLight.position.y += 14;
     const on = hud.classList.contains("on"); if (on !== agentOn) { agentOn = on; document.body.classList.toggle("agentOn", on); }
   };
