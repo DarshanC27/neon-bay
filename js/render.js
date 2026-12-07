@@ -410,7 +410,7 @@
   let staticT = 0;
   function updateStatics(dt) {
     staticT -= dt; if (staticT > 0) return; staticT = 0.2;
-    const cx = camera.position.x, cz = camera.position.z, lim = Math.max(2600, scene.fog.far) + 400 + camera.position.y * 0.5;
+    const cx = camera.position.x, cz = camera.position.z, lim = Math.max(2600 * QL[qLevel].view, scene.fog.far) + 400 + camera.position.y * 0.5; // the lowest quality steps draw a shorter way out
     for (const gr of statics.values()) {
       const [x, y] = gr.userData.rect, want = Math.hypot(Math.max(x - cx, 0, cx - x - GCH), Math.max(y - cz, 0, cz - y - GCH)) < lim, u = gr.userData;
       // a chunk coming into view gets its shaders compiled in the background first (it is at the edge of the fog, so a
@@ -2063,7 +2063,8 @@
     const grey = L_.grey.copy(K_.greyD).lerp(K_.greyN, n01); top.lerp(grey, rain * 0.7); hor.lerp(grey, rain * 0.6);
     const su = skyMat.uniforms;
     su.top.value.copy(top); su.hor.value.copy(hor); su.bot.value.copy(hor).multiplyScalar(0.5);
-    scene.fog.color.copy(hor); scene.fog.near = lerp(700, 300, rain); scene.fog.far = lerp(4200, 2000, rain) * (1 - n01 * 0.25);
+    const view = QL[qLevel].view; // the lowest quality steps pull the haze in a little: fewer far blocks to draw
+    scene.fog.color.copy(hor); scene.fog.near = lerp(700, 300, rain) * view; scene.fog.far = lerp(4200, 2000, rain) * (1 - n01 * 0.25) * view;
     const az = (h / 24) * TAU - Math.PI / 2, el = Math.sin(((h - 6) / 12) * Math.PI);
     const dayK = clamp(el * 1.6, 0, 1), sunUp = el > 0.05;
     const dir = L_.dir; if (sunUp) dir.set(Math.cos(az) * Math.cos(el * 1.2), Math.max(0.25, el), Math.sin(az) * 0.6).normalize(); else dir.set(-0.4, 0.85, 0.35).normalize();
@@ -2190,7 +2191,7 @@
   };
 
   // ---------- adaptive quality ----------
-  // Watches the real frame rate. If the game cannot hold ~45 fps it steps down: shadows re-render every 2nd frame,
+  // Watches the real frame rate. If the game cannot hold ~55 fps (aiming for 60) it steps down: shadows re-render every 2nd frame,
   // then the resolution drops, then the shadow map halves. When there is headroom again it steps back up, and it
   // backs off for longer each time a step up turns out to be too much. Phone -> Settings can switch it off.
   // ---------- graphics presets (Phone -> Settings) ----------
@@ -2217,8 +2218,10 @@
   // Each step trades the least visible detail first: shadows re-rendered every 2nd frame and no ambient occlusion,
   // then no multisampling in the film-look pass (on built-in graphics that one alone is worth ~25% of the frame),
   // then lower resolution, then smaller shadows.
-  const QL = [{ pr: 1, sh: 1, every: 1, ao: true, msaa: 4 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 4 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 0 },
-    { pr: 0.85, sh: 1, every: 2, ao: false, msaa: 0 }, { pr: 0.7, sh: 0.5, every: 3, ao: false, msaa: 0 }];
+  // view: how far the haze (and so the drawing) reaches. On built-in graphics the frame is limited by the CPU sending
+  // draw calls, which resolution does not help, so the last steps draw a little less of the far city instead.
+  const QL = [{ pr: 1, sh: 1, every: 1, ao: true, msaa: 4, view: 1 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 4, view: 1 }, { pr: 1, sh: 1, every: 2, ao: false, msaa: 0, view: 1 },
+    { pr: 0.85, sh: 1, every: 2, ao: false, msaa: 0, view: 0.85 }, { pr: 0.75, sh: 0.5, every: 3, ao: false, msaa: 0, view: 0.7 }];
   let qLevel = 0, qAcc = 0, qN = 0, qSq = 0, qHold = 4, qGood = 0, qNeed = 12, qLast = 0, qTrial = 0, qFps = 60;
   function applyQuality(l) {
     qLevel = clamp(Math.round(l), 0, QL.length - 1); const q = QL[qLevel];
@@ -2238,8 +2241,9 @@
     if (qTrial > 0) qTrial -= 2;
     if (qHold > 0) { qHold -= 2; return; }
     const capped = fps > 28.5 && fps < 31.5 && jitter < 3; // a steady 30 is a frame-rate cap (battery saver), not a struggling device
-    if (fps < 43 && !capped && qLevel < QL.length - 1) { if (qTrial > 0) qNeed = Math.min(240, qNeed * 2); applyQuality(qLevel + 1); qHold = 4; qGood = 0; qTrial = 0; }
-    else if (fps > 57 && qLevel > 0) { qGood += 2; if (qGood >= qNeed) { applyQuality(qLevel - 1); qHold = 4; qGood = 0; qTrial = 10; } }
+    // aim for a full 60: step down below 55 (a 60 Hz screen shows ~59.9 when the game keeps up), step up only on a solid 58+
+    if (fps < 55 && !capped && qLevel < QL.length - 1) { if (qTrial > 0) qNeed = Math.min(240, qNeed * 2); applyQuality(qLevel + 1); qHold = 4; qGood = 0; qTrial = 0; }
+    else if (fps > 58 && qLevel > 0) { qGood += 2; if (qGood >= qNeed) { applyQuality(qLevel - 1); qHold = 4; qGood = 0; qTrial = 10; } }
     else qGood = 0;
   }
 
