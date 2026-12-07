@@ -30,6 +30,8 @@ districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller o
 2. **Road graph + traffic.** Junction graph from OSM road lines (shared vertices), left-hand lanes, one-ways;
    `nearestNode` / `nodePath` / `route` / `lanePointNear` / `randomLanePoint` on it; traffic and police follow
    polylines; traffic lights at real junctions.
+   *Status 2026-12-07:* road graph, left-hand traffic, police and ambulance routing, A* routes and lights
+   (one set per ~60 m at main-road junctions) are in. Pedestrians on the real map still to come (footpath graph).
 3. **Places.** Real hospitals, police stations, fuel, car parks from OSM; the game's shops, safehouse and dealer
    placed at real spots near the start; `cityAt` / `districtAt` from real place names.
 4. **Map and GPS.** Minimap and full map drawn from the real roads; waypoints route along them.
