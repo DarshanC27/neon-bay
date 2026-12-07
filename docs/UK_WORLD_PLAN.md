@@ -34,6 +34,9 @@ districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller o
    (one set per ~60 m at main-road junctions) are in. Pedestrians on the real map still to come (footpath graph).
 3. **Places.** Real hospitals, police stations, fuel, car parks from OSM; the game's shops, safehouse and dealer
    placed at real spots near the start; `cityAt` / `districtAt` from real place names.
+   *Status 2026-12-07:* done. Game places at fixed real spots (snapped to the pavement), nearest real hospital and
+   police station from OSM (respawn lands there), bank/casino/hideout/getaway for jobs, `G.ukWorld.places()` for the
+   map. Road ends across tile seams and simplified junctions are joined (93% of the loaded network reachable).
 4. **Map and GPS.** Minimap and full map drawn from the real roads; waypoints route along them.
 5. **Missions, jobs, races, multiplayer** re-anchored to UK places (shared lat/lon so players meet).
 6. **Switch over.** UK becomes the default map; the grid city and its assets are removed.

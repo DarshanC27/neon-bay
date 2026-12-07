@@ -87,7 +87,7 @@
     // building walls -> collision segments in game units (x0, y0, x1, y1, top)
     const Wl = r.walls;
     for (let i = 0; i < Wl.length; i += 5) t.segs.push({ kind: "seg", x0: 0, y0: 0, x1: 0, y1: 0, mx0: Wl[i], mz0: Wl[i + 1], mx1: Wl[i + 2], mz1: Wl[i + 3], height: Wl[i + 4] * S, h3: Wl[i + 4] * S, i: 0 });
-    Object.assign(t, { group, T: r.T, names: r.names, roadLines: r.roadLines, footLines: r.footLines, ready: true, tex: r.texture });
+    Object.assign(t, { group, T: r.T, names: r.names, roadLines: r.roadLines, footLines: r.footLines, pois: r.pois || [], ready: true, tex: r.texture });
     placeSegs(t); scene.add(group); rgDirty = true;
     if (G.ukRealism) G.ukRealism.tile(t, r); // realism pass adds to the tile's group (js/ukrealism.js)
   }
@@ -123,7 +123,8 @@
   W.pointBlocked = (x, y, pad = 0) => { for (const s of W.query(x, y, pad + 2)) if (segD(x, y, s) < pad + 1.5) return s; return null; };
   W.groundAt = () => [0, null]; // level ground; roofs come with the terrain stage
   W.waterAt = () => false; W.softAt = () => null; W.tileAt = () => W.TT.ROAD; W.isRoad = () => true;
-  W.cityAt = () => null;
+  const UK_CITY = { name: "London", id: "london", uk: true }; // the whole real map counts as city (street events, emergencies, police search)
+  W.cityAt = () => UK_CITY;
   // the label in the corner shows the real street name (looked up at most twice a second: it scans road lines)
   let dQ = { t: -9, x: 0, y: 0, n: "" };
   W.districtAt = (x, y) => {
@@ -131,17 +132,70 @@
     dQ = { t: G.time, x, y, n: (G.ukWorld && G.ukWorld.streetAt(x, y)) || dQ.n || "London" }; return dQ.n;
   };
   // Neon Bay's fixed places (crib, shops, hospital...) are moved off the map until stage 3 places them at real spots
-  for (const k in W.pois) { W.pois[k].x = -1e7; W.pois[k].y = -1e7; }
+  for (const k in W.pois) { W.pois[k].x = -1e7; W.pois[k].y = -1e7; } // until placePlaces() runs on the real map
+
+  // ---------- places (stage 3): the game's spots at real London addresses, services from the real map ----------
+  // Fictional businesses keep their game names but stand at real places near the start. The hospital and police
+  // station are the nearest real ones on the loaded map (OpenStreetMap), so a respawn is at a real hospital.
+  // Every place is stored as lat/lon and re-projected after a recentre; once a road is loaded under it, it is moved
+  // to the pavement beside that road (and that snapped lat/lon is kept, so it never jumps again).
+  const SPOTS = {
+    safehouse: [51.5122, -0.1229], spray: [51.5005, -0.1130], dealer: [51.4925, -0.1440], velvet: [51.5133, -0.1335],
+    depot: [51.5030, -0.0830], hospital: [51.4988, -0.1186], police: [51.5095, -0.1250], burger: [51.5104, -0.1290],
+  };
+  const JOBS = { bank: [51.5141, -0.0889], casino: [51.5110, -0.1300], hideout: [51.5085, -0.0590] };
+  const REAL = { hospital: (q) => q.c === "hospital" && /hospital/i.test(q.n), police: (q) => q.c === "police" };
+  const placeLL = {}, snapped = {};
+  for (const k in SPOTS) placeLL[k] = { lat: SPOTS[k][0], lon: SPOTS[k][1] };
+  for (const k in JOBS) placeLL[k] = { lat: JOBS[k][0], lon: JOBS[k][1] };
+  W.places = W.places || {};
+  for (const k in JOBS) W.places[k] = W.places[k] || { x: -1e7, y: -1e7 };
+  W.places.getaway = W.places.getaway || { x: -1e7, y: -1e7 };
+  const fromLatLon = (lat, lon) => ({ x: OX + (lonToU(lon) - ou) * scale * S, y: OY + (latToV(lat) - ov) * scale * S });
+  function kerbSpot(x, y) { // the pavement beside the nearest loaded road, or null when no road is loaded there yet
+    const rd = nearestRoadNear(x, y, 600); if (!rd) return null;
+    const nx = -Math.sin(rd.a), ny = Math.cos(rd.a);
+    for (const off of [rd.half + 18, -(rd.half + 18), rd.half + 40, -(rd.half + 40)]) { const px = rd.x + nx * off, py = rd.y + ny * off; if (!W.pointBlocked(px, py, 10)) return { x: px, y: py }; }
+    return { x: rd.x, y: rd.y };
+  }
+  function nearestRoadNear(x, y, maxD) {
+    let best = null, bd = maxD;
+    for (const t of tiles.values()) {
+      if (!t.ready) continue; const gx = t.group.position.x, gy = t.group.position.z, T6 = t.T * S;
+      if (x < gx - maxD || y < gy - maxD || x > gx + T6 + maxD || y > gy + T6 + maxD) continue;
+      for (const rd of t.roadLines) { if (rd.rank < 3) continue; const a = rd.p; for (let i = 0; i < a.length - 2; i += 2) {
+        const sg = { x0: gx + a[i] * S, y0: gy + a[i + 1] * S, x1: gx + a[i + 2] * S, y1: gy + a[i + 3] * S }, d = segD(x, y, sg);
+        if (d < bd) { bd = d; const [px, py] = G.segClosest(x, y, sg); best = { x: px, y: py, a: Math.atan2(sg.y1 - sg.y0, sg.x1 - sg.x0), half: rd.w * S * 0.5 }; }
+      } }
+    }
+    return best;
+  }
+  function placePlaces() {
+    const tgt = P.car || P;
+    for (const k in REAL) { // nearest real hospital / police station on the loaded map
+      let best = null, bd = Infinity;
+      for (const t of tiles.values()) { if (!t.ready) continue; const gx = t.group.position.x, gy = t.group.position.z;
+        for (const q of t.pois) if (REAL[k](q)) { const x = gx + q.x * S, y = gy + q.z * S, d = Math.hypot(x - tgt.x, y - tgt.y); if (d < bd) { bd = d; best = { x, y, n: q.n }; } } }
+      if (best && (!W.pois[k].real || W.pois[k].real !== best.n)) { placeLL[k] = UKW.toLatLon(best.x, best.y); delete snapped[k]; W.pois[k].real = best.n; if (best.n) W.pois[k].name = best.n.toUpperCase(); }
+    }
+    for (const k in placeLL) {
+      const ll = snapped[k] || placeLL[k], pt = fromLatLon(ll.lat, ll.lon);
+      if (!snapped[k]) { const ks = kerbSpot(pt.x, pt.y); if (ks) { pt.x = ks.x; pt.y = ks.y; snapped[k] = UKW.toLatLon(ks.x, ks.y); } }
+      const o = W.pois[k] || W.places[k]; if (o) { o.x = pt.x; o.y = pt.y; o.uk = true; } // uk: shown on the real-map minimap (js/ui.js)
+    }
+    const bk = W.places.bank; // the getaway car waits on the road nearest the bank
+    if (bk && RN.length) { const lp = lanePointIn(bk.x, bk.y, 60, 500, 60); if (lp) { Object.assign(W.places.getaway, { x: lp.x, y: lp.y, a: lp.a, uk: true }); } }
+  }
 
   // ---------- streaming, placing the player, recentring ----------
   function shiftAll(dx, dy) { // move the player, every vehicle and person, the tiles and the collision hash by (dx, dy)
     OX += dx; OY += dy;
     for (const t of tiles.values()) if (t.group) t.group.position.add(new THREE.Vector3(dx, 0, dy));
     const mv = (e) => { if (e) { e.x += dx; e.y += dy; } };
-    mv(P); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
+    mv(P); mv(G.state.waypoint); for (const c of G.cars) mv(c); for (const p of G.peds) mv(p);
     for (const n of RN) mv(n); rgHash();
     for (const c of G.cars) if (c.ai && c.ai.path) c.ai.path = null; // police / ambulance routes are re-planned
-    rehash(); if (G.render.snapCamera) G.render.snapCamera();
+    rehash(); placePlaces(); if (G.render.snapCamera) G.render.snapCamera();
   }
 
   // ---------- road graph (stage 2): the real roads as the junction graph traffic, police and GPS drive on ----------
@@ -164,30 +218,65 @@
     const count = new Map(); // how many road lines touch a point: 2+ = junction
     for (const L of lines) { const seen = new Set(); for (let i = 0; i < L.pts.length; i += 2) { const k = vkey(L.pts[i], L.pts[i + 1]); if (!seen.has(k)) { seen.add(k); count.set(k, (count.get(k) || 0) + 1); } } }
     const nodes = [], byKey = new Map();
-    const nodeAt = (x, y, rd) => {
+    const nodeAt = (x, y, rd, li) => {
       const k = vkey(x, y); let n = byKey.get(k);
-      if (!n) { n = { id: nodes.length, x, y, nb: [], rank: 0, lw: 0, deg: 0 }; nodes.push(n); byKey.set(k, n); }
+      if (!n) { n = { id: nodes.length, x, y, nb: [], rank: 0, lw: 0, deg: 0, L: [] }; nodes.push(n); byKey.set(k, n); }
+      if (!n.L.includes(li)) n.L.push(li);
       if (rd.rank > n.rank) n.rank = rd.rank;
       n.lw = Math.max(n.lw, rd.one ? 0 : Math.min(22, Math.max(9, rd.w * S * 0.25))); // lane centre: a quarter of the road width
       return n;
     };
-    const link = (a, b) => { if (a !== b && !a.nb.includes(b.id)) a.nb.push(b.id); };
-    for (const { rd, pts } of lines) {
+    const link = (a, b) => { if (a !== b && !a.nb.includes(b.id)) a.nb.push(b.id); }, edges = [];
+    lines.forEach(({ rd, pts }, li) => {
       const keep = [0]; let acc = 0;
       for (let i = 2; i < pts.length; i += 2) {
         acc += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
         if (i === pts.length - 2 || acc >= KEEP || count.get(vkey(pts[i], pts[i + 1])) > 1) { keep.push(i); acc = 0; }
       }
       for (let j = 1; j < keep.length; j++) {
-        const a = nodeAt(pts[keep[j - 1]], pts[keep[j - 1] + 1], rd), b = nodeAt(pts[keep[j]], pts[keep[j] + 1], rd);
+        const a = nodeAt(pts[keep[j - 1]], pts[keep[j - 1] + 1], rd, li), b = nodeAt(pts[keep[j]], pts[keep[j] + 1], rd, li);
         a.deg++; b.deg++;
+        if (a !== b) edges.push({ a, b, li });
         if (rd.one >= 0) link(a, b); // OSM oneway: 1 = along the line, -1 = against it
         if (rd.one <= 0) link(b, a);
       }
+    });
+    // Loose ends. Vector tiles (1) cut each road a little past the tile edge, so the halves of a road crossing a seam
+    // overlap instead of sharing a vertex, and (2) simplify shapes, which can drop the shared vertex where a side
+    // street meets a main road. Either way the road would never join the network (half the map unreachable).
+    // Every loose end is joined, both ways, to the nearest point on a DIFFERENT road line within ~12 m; if that point
+    // is mid-segment, the segment is split there (keeping its one-way direction).
+    const SNAP = 72, EC = 120, eg = new Map(), ek = (i, j) => i * 65536 + j;
+    const addEdge = (e) => { for (let i = Math.floor(Math.min(e.a.x, e.b.x) / EC); i <= Math.floor(Math.max(e.a.x, e.b.x) / EC); i++) for (let j = Math.floor(Math.min(e.a.y, e.b.y) / EC); j <= Math.floor(Math.max(e.a.y, e.b.y) / EC); j++) { let l = eg.get(ek(i, j)); if (!l) eg.set(ek(i, j), (l = [])); l.push(e); } };
+    edges.forEach(addEdge);
+    const crossesWall = (x0, y0, x1, y1) => { for (const f of [0.25, 0.5, 0.75]) if (W.pointBlocked(x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 2)) return true; return false; }; // never join through a building
+    const swap = (from, oldId, nu) => { const k = from.nb.indexOf(oldId); if (k >= 0) from.nb[k] = nu.id; };
+    for (const n of nodes.slice()) {
+      if (n.deg !== 1) continue;
+      let best = null, bd = SNAP, bk = 0;
+      for (let i = Math.floor((n.x - SNAP) / EC); i <= Math.floor((n.x + SNAP) / EC); i++) for (let j = Math.floor((n.y - SNAP) / EC); j <= Math.floor((n.y + SNAP) / EC); j++) {
+        const l = eg.get(ek(i, j)); if (l) for (const e of l) {
+          if (e.dead || n.L.includes(e.li) || e.a === n || e.b === n) continue;
+          const ex = e.b.x - e.a.x, ey = e.b.y - e.a.y, ll = ex * ex + ey * ey; let k = ll ? ((n.x - e.a.x) * ex + (n.y - e.a.y) * ey) / ll : 0; k = k < 0 ? 0 : k > 1 ? 1 : k;
+          const px = e.a.x + ex * k, py = e.a.y + ey * k, d = Math.hypot(n.x - px, n.y - py);
+          if (d < bd && !crossesWall(n.x, n.y, px, py)) { bd = d; best = e; bk = k; } } }
+      if (!best) continue;
+      const len = Math.hypot(best.b.x - best.a.x, best.b.y - best.a.y);
+      let m = bk * len < 15 ? best.a : (1 - bk) * len < 15 ? best.b : null;
+      if (!m) { // split a -> b at the closest point
+        const a = best.a, b = best.b;
+        m = { id: nodes.length, x: a.x + (b.x - a.x) * bk, y: a.y + (b.y - a.y) * bk, nb: [], rank: Math.max(a.rank, b.rank), lw: Math.min(a.lw, b.lw), deg: 2, L: [best.li] };
+        nodes.push(m);
+        if (a.nb.includes(b.id)) { swap(a, b.id, m); m.nb.push(b.id); }
+        if (b.nb.includes(a.id)) { swap(b, a.id, m); m.nb.push(a.id); }
+        best.dead = true; const e1 = { a, b: m, li: best.li }, e2 = { a: m, b, li: best.li }; edges.push(e1, e2); addEdge(e1); addEdge(e2);
+      }
+      link(n, m); link(m, n); n.deg++; m.deg++;
     }
     for (const n of nodes) { // the end of the loaded map (or a one-way dead end): allow a U-turn instead of stranding cars
       if (!n.nb.length) for (const m of nodes) if (m.nb.includes(n.id)) { n.nb.push(m.id); break; }
     }
+    for (const n of nodes) delete n.L;
     // traffic lights where main roads meet: real junctions of 3+ ways (2+ main), at most one set per ~60 m (dual
     // carriageways and slip lanes make clusters of junction nodes; one light each would stop traffic every few metres)
     const lit = [];
@@ -195,7 +284,7 @@
       if (lit.some((m) => Math.abs(m.x - n.x) + Math.abs(m.y - n.y) < 360)) continue;
       n.sig = { off: ((n.id * 7) % 10) * 1.9 }; lit.push(n);
     }
-    RN = nodes; W.nodes = nodes; W.signals = nodes.filter((n) => n.sig); rgHash();
+    RN = nodes; W.nodes = nodes; W.signals = nodes.filter((n) => n.sig); rgHash(); placePlaces();
     // every car on the old graph moves to the nearest new edge that points the way it is facing
     for (const c of G.cars) {
       if (!c.ai) continue;
@@ -286,7 +375,10 @@
       // a jump no car can make in one frame is the game teleporting the player (new game, load, hospital): keep the
       // same real place under them and put them back on the nearest road, instead of treating it as travel
       if (G.state.started && Math.hypot(tgt.x - lastX, tgt.y - lastY) > 2000) {
-        const ll = inGame ? UKW.toLatLon(lastX, lastY) : START; inGame = true; // a new game starts at the start point, later jumps keep the real place
+        // a new game starts at the start point; a jump to a real spot on this map (hospital, safehouse, a mission start)
+        // goes there; a jump anywhere else (a far-off grid-city position from the old map) keeps the current real place
+        const real = Math.hypot(tgt.x - OX, tgt.y - OY) < 30000 * S;
+        const ll = !inGame ? START : real ? UKW.toLatLon(tgt.x, tgt.y) : UKW.toLatLon(lastX, lastY); inGame = true;
         for (const t of tiles.values()) dispose(t); tiles.clear(); rehash();
         OX = tgt.x; OY = tgt.y; ou = lonToU(ll.lon); ov = latToV(ll.lat); placed = false; shiftAll(-Math.round(tgt.x), -Math.round(tgt.y));
       }
@@ -305,10 +397,16 @@
         const here = tiles.get(cx + "/" + cy);
         if (here && here.ready) { const rd = nearestRoad(tgt.x, tgt.y); if (rd) { placed = true;
           G.cars = G.cars.filter((c) => c === P.car); G.peds.length = 0; // the made-up city's parked cars and people do not belong here
-          for (const id of ["minimap", "gpsdist"]) { const el = document.getElementById(id); if (el) el.style.display = "none"; } tgt.x = rd.x; tgt.y = rd.y; tgt.a = rd.a; if (tgt.vx !== undefined) tgt.vx = tgt.vy = 0; G.render.snapCamera(); } }
+          tgt.x = rd.x; tgt.y = rd.y; tgt.a = rd.a; if (tgt.vx !== undefined) tgt.vx = tgt.vy = 0; G.render.snapCamera(); } }
       }
     },
     hasRoads() { return RN.length > 0; },
+    _rebuild() { buildGraph(); }, // tests: time a graph rebuild
+    // every place on the real map for the minimap / full map (js/ui.js): game places and the real services found
+    places() { const out = []; for (const k in W.pois) { const o = W.pois[k]; if (o.x > -1e6) out.push({ x: o.x, y: o.y, kind: k, name: o.name, icon: o.icon, color: o.color }); }
+      for (const k of ["bank", "casino", "hideout"]) { const o = W.places[k]; if (o && o.x > -1e6) out.push({ x: o.x, y: o.y, kind: k, name: k.toUpperCase() }); } return out; },
+    placeLatLon(k) { return snapped[k] || placeLL[k] || null; },
+    poiCounts() { const c = {}; for (const t of tiles.values()) if (t.ready) for (const q of t.pois) c[q.c] = (c[q.c] || 0) + 1; return c; },
     roads() { return { nodes: RN.length, signals: RN.filter((n) => n.sig).length, oneWayEdges: RN.reduce((s, n) => s + n.nb.filter((m) => !RN[m].nb.includes(n.id)).length, 0) }; },
     toLatLon(x, y) { return { lat: vToLat(ov + (y - OY) / (scale * S)), lon: uToLon(ou + (x - OX) / (scale * S)) }; },
     streetAt(x, y) {
