@@ -141,7 +141,10 @@
   // The HUD, the minimap and the 3D markers all ask for these lists every frame: build each once per frame.
   // (ttl: seconds a list may be reused for; calls from outside the game loop always get a fresh list)
   const perFrame = (fn, ttl = 0) => { let at = -1, t0 = -9, val = null; return function () { if (!G.inFrame) return fn(); if (at !== G.frameNo && !(ttl && val && G.time - t0 < ttl)) { val = fn(); t0 = G.time; } at = G.frameNo; return val; }; };
-  M.markers = perFrame(function () {
+  // on the real UK map every marker comes from real places and roads (stages 3 and 5): flag it for the map (js/ui.js)
+  const ukTag = (list) => { if (G.UK) for (const k of list) k.uk = true; return list; };
+  M.markers = perFrame(() => ukTag(markersNow()));
+  function markersNow() {
     const out = [];
     const m = M.active;
     if (m) {
@@ -161,15 +164,15 @@
     out.push({ x: poi("depot").x, y: poi("depot").y, color: "#ffa028", r: 46, icon: "📦", label: "E: Start a courier job", act: startDelivery });
     W.raceRoutes.forEach((r, i) => out.push({ x: r.start.x, y: r.start.y, color: r.color, r: 56, icon: "🏁", label: `E: Street race: ${r.name} (${fmtMoney(r.reward)})`, act: () => startRace(i) }));
     return out;
-  });
+  }
   M.shops = perFrame(function () {
-    return [...(G.property ? G.property.markers() : []),
+    return ukTag([...(G.property && !G.UK ? G.property.markers() : []), // properties have no real-map spots yet
       { x: poi("spray").x, y: poi("spray").y, color: "#ff3df2", r: 60, icon: "🎨", label: "E: Spray Shack (respray, repair, lose the cops)", act: () => G.ui.shop("spray") },
       { x: poi("dealer").x, y: poi("dealer").y, color: "#22d3ee", r: 50, icon: "🚗", label: "E: Turbo Motors dealership", act: () => G.ui.shop("dealer") },
       { x: poi("safehouse").x, y: poi("safehouse").y, color: "#19f5a0", r: 50, icon: "🏠", label: "E: Your crib (save, sleep, garage)", act: () => G.ui.shop("safehouse") },
       { x: poi("burger").x, y: poi("burger").y, color: "#ff9f1c", r: 46, icon: "🍔", label: "E: Neon Bites", act: () => G.ui.shop("burger") },
       { x: poi("hospital").x, y: poi("hospital").y, color: "#ff4d6d", r: 46, icon: "✚", label: "E: Hospital", act: () => G.ui.shop("hospital") },
-    ];
+    ]);
   }, 0.2);
 
   // ---------------- update ----------------
