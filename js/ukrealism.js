@@ -1,0 +1,198 @@
+// ---------- realism for the real UK map (stage 8; see docs/UK_WORLD_PLAN.md) ----------
+// Adds to what js/ukworld.js builds, never changes its collision or roads:
+//  - facades: one atlas of four styles (London brick terrace with sash windows, Portland stone / stucco, glass curtain
+//    wall, concrete office), picked per building from its wall colour, with a shopfront or door row on the ground
+//    floor; window glass is glossy and reflects the sky, and a random share of windows light up at night
+//  - ground: fine asphalt / paving grain in world space so the painted map does not look blurry up close
+//  - street lamps along real roads (instanced, one draw per tile), glowing after dusk
+// Hooks (in ukworld.js): UKW.mats after makeMats(), and G.ukRealism.tile(t, r) after a tile is built.
+(function () {
+  if (!G.UK) return;
+  const AW = 4, AH = 2, CELL = 256; // atlas: 4 styles across; top row = upper floors, bottom row = ground floor
+  const U = { night: { value: 0 }, wet: { value: 0 } };
+  let atlas = null, mask = null, detail = null, lampGeo = null, poleGeo = null, poleMat = null, headMat = null, poolGeo = null, poolMat = null, patched = false;
+  const pools = new Set(); // light-pool meshes, shown only after dusk
+
+  // ---------- textures ----------
+  function makeAtlas() {
+    const c = document.createElement("canvas"), m = document.createElement("canvas");
+    c.width = m.width = AW * CELL; c.height = m.height = AH * CELL;
+    const g = c.getContext("2d"), k = m.getContext("2d");
+    // mask channels: R = glass (glossy, not tinted by the wall colour), G = window that can light up at night
+    const rect = (x, y, w, h, col, glass, lit) => { g.fillStyle = col; g.fillRect(x, y, w, h); k.fillStyle = `rgb(${glass ? 255 : 0},${lit ? 255 : 0},0)`; k.fillRect(x, y, w, h); };
+    const glassGrad = (x, y, w, h) => { const gr = g.createLinearGradient(x, y, x, y + h); gr.addColorStop(0, "#4f6272"); gr.addColorStop(0.55, "#2a3540"); gr.addColorStop(1, "#1a2129"); return gr; };
+    const noise = (x0, y0, w, h, a, step = 2) => { for (let y = y0; y < y0 + h; y += step) for (let x = x0; x < x0 + w; x += step) { const v = Math.random(); g.fillStyle = `rgba(${v > 0.5 ? 255 : 0},${v > 0.5 ? 255 : 0},${v > 0.5 ? 255 : 0},${Math.abs(v - 0.5) * a})`; g.fillRect(x, y, step, step); } };
+    k.fillStyle = "#000"; k.fillRect(0, 0, m.width, m.height);
+    for (let s = 0; s < AW; s++) for (let row = 0; row < AH; row++) {
+      const X = s * CELL, Y = row * CELL, ground = row === 1;
+      // wall: near-white so the building's own colour tints it
+      g.fillStyle = "#f4f2ee"; g.fillRect(X, Y, CELL, CELL);
+      if (s === 0) { // London brick: courses of bricks with lighter mortar, varied bricks
+        for (let by = 0; by < CELL; by += 8) for (let bx = -((by / 8) % 2) * 12; bx < CELL; bx += 24) { const v = 0.86 + Math.random() * 0.16; g.fillStyle = `rgb(${255 * v | 0},${250 * v | 0},${244 * v | 0})`; g.fillRect(X + Math.max(0, bx) + 1, Y + by + 1, Math.min(22, CELL - Math.max(0, bx)), 6); }
+        noise(X, Y, CELL, CELL, 0.12);
+      } else if (s === 1) { // stone / stucco: smooth with rusticated joints and a cornice band
+        noise(X, Y, CELL, CELL, 0.06, 4); g.fillStyle = "rgba(0,0,0,0.12)"; for (let by = 0; by < CELL; by += 32) g.fillRect(X, Y + by, CELL, 2);
+        if (!ground) { g.fillStyle = "rgba(0,0,0,0.18)"; g.fillRect(X, Y + 14, CELL, 4); g.fillStyle = "rgba(255,255,255,0.5)"; g.fillRect(X, Y + 8, CELL, 6); }
+      } else if (s === 2) { // glass curtain wall: almost all glass, thin mullions
+        noise(X, Y, CELL, CELL, 0.04, 4);
+      } else { // concrete office: ribbon windows between spandrel bands
+        noise(X, Y, CELL, CELL, 0.1, 3); g.fillStyle = "rgba(0,0,0,0.08)"; for (let bx = 0; bx < CELL; bx += 64) g.fillRect(X + bx, Y, 3, CELL);
+      }
+      if (!ground) {
+        if (s === 0) { // tall sash window with a white frame, glazing bars and a stone sill
+          rect(X + 78, Y + 46, 100, 172, "#efece6", false, false);
+          rect(X + 86, Y + 54, 84, 156, glassGrad(X, Y + 54, 84, 156), true, true);
+          rect(X + 86, Y + 128, 84, 6, "#efece6", false, false); rect(X + 125, Y + 54, 5, 156, "#efece6", false, false);
+          rect(X + 70, Y + 218, 116, 10, "#dcd8cf", false, false);
+          g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(X + 70, Y + 228, 116, 4); // sill shadow
+        } else if (s === 1) {
+          rect(X + 64, Y + 40, 128, 186, "#e9e5dc", false, false); // architrave
+          rect(X + 76, Y + 52, 104, 166, glassGrad(X, Y + 52, 104, 166), true, true);
+          rect(X + 76, Y + 120, 104, 5, "#e9e5dc", false, false); rect(X + 125, Y + 52, 6, 166, "#e9e5dc", false, false);
+          rect(X + 58, Y + 30, 140, 10, "#d8d3c8", false, false); // pediment line
+        } else if (s === 2) {
+          rect(X + 4, Y + 4, CELL - 8, CELL - 26, glassGrad(X, Y, CELL, CELL), true, true);
+          rect(X, Y + CELL - 22, CELL, 22, "#8d969e", false, false); // floor slab band
+          rect(X + CELL / 2 - 2, Y, 4, CELL, "#7d868e", false, false);
+        } else {
+          rect(X, Y + 70, CELL, 120, glassGrad(X, Y + 70, CELL, 120), true, true);
+          for (let bx = 0; bx < CELL; bx += 64) rect(X + bx, Y + 70, 5, 120, "#cfccc6", false, false);
+        }
+      } else { // ground floor
+        if (s === 0) { // front door with fanlight and a window
+          rect(X + 30, Y + 70, 62, 186, "#1d2a24", false, false); rect(X + 30, Y + 48, 62, 22, glassGrad(X, Y + 48, 62, 22), true, true);
+          rect(X + 84, Y + 160, 4, 10, "#c9a54a", false, false);
+          rect(X + 128, Y + 70, 96, 140, "#efece6", false, false); rect(X + 136, Y + 78, 80, 124, glassGrad(X, Y + 78, 80, 124), true, true);
+        } else { // shopfront: fascia sign, big display window, door
+          const fascia = ["#1f3b5a", "#5a1f2a", "#20402c", "#2b2b2b", "#6a4a1a"][Math.floor(Math.random() * 5)];
+          rect(X, Y + 20, CELL, 42, fascia, false, false);
+          g.fillStyle = "rgba(255,240,200,0.75)"; for (let q = 0; q < 6; q++) g.fillRect(X + 40 + q * 30, Y + 34, 18, 14); // lettering blocks
+          rect(X + 8, Y + 70, CELL - 16, 186, "#2a2a2c", false, false);
+          rect(X + 16, Y + 78, 150, 150, glassGrad(X, Y + 78, 150, 150), true, true);
+          rect(X + 176, Y + 78, 64, 178, glassGrad(X, Y + 78, 64, 178), true, true);
+          rect(X + 8, Y + 228, 168, 28, "#3a3a3c", false, false); // stall riser
+        }
+      }
+    }
+    const tex = (cv) => { const t = new THREE.CanvasTexture(cv); t.anisotropy = G.render.renderer.capabilities.getMaxAnisotropy(); return t; };
+    atlas = tex(c); atlas.colorSpace = THREE.SRGBColorSpace; mask = tex(m);
+  }
+  function makeDetail() { // tileable grain: asphalt speckle + faint paving joints, centred on 1.0 so it only modulates
+    const N = 256, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), img = g.createImageData(N, N);
+    for (let i = 0; i < N * N; i++) { const v = 128 + (Math.random() - 0.5) * 70 + (Math.random() < 0.03 ? 40 : 0); img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+    g.putImageData(img, 0, 0); g.fillStyle = "rgba(0,0,0,0.10)"; for (let q = 0; q < N; q += 64) { g.fillRect(q, 0, 2, N); g.fillRect(0, q, N, 2); }
+    detail = new THREE.CanvasTexture(c); detail.wrapS = detail.wrapT = THREE.RepeatWrapping; detail.anisotropy = 4;
+  }
+
+  // ---------- building material ----------
+  function patchBuildings(mat) {
+    mat.map = atlas; mat.roughness = 0.85; mat.metalness = 0;
+    mat.customProgramCacheKey = () => "ukfacade1";
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.ukMask = { value: mask }; sh.uniforms.ukNight = U.night; sh.uniforms.ukWet = U.wet;
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform sampler2D ukMask; uniform float ukNight; uniform float ukWet;\nfloat ukH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }")
+        .replace("#include <map_fragment>", `
+          // style from the wall colour: brick (red / yellow stock), light stone / stucco, glass (blue-grey), concrete
+          vec3 wc = vColor.rgb; float lum = dot(wc, vec3(0.33));
+          float style = wc.b > wc.r + 0.03 ? 2.0 : (wc.r - wc.b > 0.22 ? 0.0 : (lum > 0.8 ? 1.0 : (wc.r - wc.b > 0.12 ? 0.0 : 3.0)));
+          vec2 uu = vMapUv; float row = uu.y < 1.0 ? 1.0 : 0.0; // the ground floor
+          vec2 cell = 0.004 + 0.992 * fract(uu);
+          // canvas row 0 (upper floors) is the top half of the texture, which is v in [0.5, 1]
+          vec2 auv = vec2((style + cell.x) / 4.0, row > 0.5 ? cell.y * 0.5 : 0.5 + cell.y * 0.5);
+          vec2 gx = dFdx(uu) * vec2(0.25, 0.5), gy = dFdy(uu) * vec2(0.25, 0.5);
+          vec4 sampledDiffuseColor = textureGrad(map, auv, gx, gy);
+          vec3 mk = textureGrad(ukMask, auv, gx, gy).rgb;
+          float ukGlass = mk.r, ukLitMask = mk.g;
+          diffuseColor *= sampledDiffuseColor;
+          vec2 win = floor(uu) + wc.rg * 97.0;
+          float ukLit = ukLitMask * step(0.72, ukH(win)) * ukNight;`)
+        .replace("#include <color_fragment>", "diffuseColor.rgb *= mix(vColor.rgb, vec3(1.0), ukGlass);")
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor * (1.0 - 0.45 * ukWet), 0.06, ukGlass);")
+        .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.55, ukGlass);")
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += ukLit * mix(vec3(1.0, 0.78, 0.48), vec3(0.85, 0.92, 1.0), ukH(win + 3.1)) * (0.22 + 0.3 * ukH(win + 7.7));");
+    };
+    mat.needsUpdate = true;
+  }
+  function patchGround(mat) {
+    if (mat.userData.uk) return; mat.userData.uk = true;
+    mat.customProgramCacheKey = () => "ukground1";
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.ukDetail = { value: detail }; sh.uniforms.ukWet = U.wet;
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP;")
+        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nukWP = (modelMatrix * vec4(transformed, 1.0)).xz;");
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP; uniform sampler2D ukDetail; uniform float ukWet;")
+        .replace("#include <map_fragment>", `#include <map_fragment>
+          // fine grain at ~0.25 m and ~2 m (6 game units = 1 m), fading out with distance so it never shimmers
+          float dd = length(vViewPosition);
+          float gr = texture2D(ukDetail, ukWP / 64.0).r * 0.6 + texture2D(ukDetail, ukWP / 420.0).r * 0.4;
+          diffuseColor.rgb *= mix(1.0, 0.55 + 0.9 * gr, clamp(1.0 - dd / 2600.0, 0.0, 1.0));
+          diffuseColor.rgb *= 1.0 - 0.35 * ukWet;`);
+    };
+    mat.needsUpdate = true;
+  }
+
+  // ---------- street lamps ----------
+  function makeLamps() {
+    // metres (the tile group is scaled to game units): a 6 m column with an arm and a lantern
+    const pole = new THREE.CylinderGeometry(0.06, 0.1, 6, 6).translate(0, 3, 0);
+    const arm = new THREE.BoxGeometry(0.08, 0.08, 1.2).translate(0, 5.9, -0.6);
+    const base = new THREE.CylinderGeometry(0.16, 0.18, 0.6, 6).translate(0, 0.3, 0);
+    poleGeo = mergeGeos([pole, arm, base]);
+    lampGeo = new THREE.BoxGeometry(0.42, 0.16, 0.7).translate(0, 5.82, -1.15);
+    poleMat = new THREE.MeshStandardMaterial({ color: 0x24272b, roughness: 0.55, metalness: 0.6 });
+    // a warm pool of light on the road under each lamp (additive decal, no real light: that would cost too much)
+    const pc = document.createElement("canvas"); pc.width = pc.height = 128; const pg = pc.getContext("2d"), rg = pg.createRadialGradient(64, 64, 0, 64, 64, 64);
+    rg.addColorStop(0, "rgba(255,255,255,1)"); rg.addColorStop(0.35, "rgba(255,255,255,0.55)"); rg.addColorStop(1, "rgba(255,255,255,0)"); pg.fillStyle = rg; pg.fillRect(0, 0, 128, 128);
+    poolGeo = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.08, -2.2);
+    poolMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pc), color: 0xffb870, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true });
+    headMat = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffc98a, emissiveIntensity: 0, roughness: 0.4 });
+  }
+  function mergeGeos(list) { // non-indexed merge of plain position/normal geometries
+    const parts = list.map((g) => (g.index ? g.toNonIndexed() : g)); let n = 0; for (const p of parts) n += p.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3); let o = 0;
+    for (const p of parts) { pos.set(p.attributes.position.array, o * 3); nor.set(p.attributes.normal.array, o * 3); o += p.attributes.position.count; }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nor, 3)); return g;
+  }
+  function lampsFor(r) { // lamp spots along roads (metres, tile local), both sides, ~32 m apart, staggered
+    const out = [], step = 32, mob = G.settings && G.settings.mobile;
+    for (const rd of r.roadLines || []) {
+      if (rd.rank < 3 || rd.br) continue; const a = rd.p, off = rd.w / 2 + 1.4; let acc = 0, side = 1;
+      for (let i = 0; i < a.length - 2; i += 2) {
+        const x0 = a[i], z0 = a[i + 1], x1 = a[i + 2], z1 = a[i + 3], l = Math.hypot(x1 - x0, z1 - z0); if (l < 0.01) continue;
+        const dx = (x1 - x0) / l, dz = (z1 - z0) / l;
+        for (let s = step - acc; s < l; s += step) {
+          side = -side; const x = x0 + dx * s - dz * off * side, z = z0 + dz * s + dx * off * side;
+          if (x < 0 || z < 0 || x > r.T || z > r.T) continue; // the neighbouring tile owns it
+          out.push(x, z, Math.atan2(-dz * side, dx * side)); // the arm (local -z) reaches over the road
+        }
+        acc = (acc + l) % step;
+      }
+      if (out.length > (mob ? 600 : 1500) * 3) break;
+    }
+    return out;
+  }
+
+  const UR = (G.ukRealism = {
+    uniforms: U,
+    tile(t, r) {
+      if (!atlas) { makeAtlas(); makeDetail(); makeLamps(); }
+      const mats = G.ukWorld && G.ukWorld.mats; if (mats && !patched) { patched = true; patchBuildings(mats.bld); }
+      const ground = t.group.children[0]; if (ground && ground.material && ground.material.map) patchGround(ground.material);
+      const L = lampsFor(r), n = L.length / 3; if (!n) return;
+      const poles = new THREE.InstancedMesh(poleGeo, poleMat, n), heads = new THREE.InstancedMesh(lampGeo, headMat, n), pool = new THREE.InstancedMesh(poolGeo, poolMat, n), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
+      for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.compose(new THREE.Vector3(L[i * 3], 0, L[i * 3 + 1]), q, one); poles.setMatrixAt(i, m); heads.setMatrixAt(i, m); pool.setMatrixAt(i, m); }
+      poles.computeBoundingSphere(); heads.computeBoundingSphere();
+      pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pools.add(pool); pool.addEventListener("removed", () => pools.delete(pool));
+      t.group.add(poles, heads, pool); UR.lampTotal += n;
+    },
+    lampTotal: 0, facadePatched: () => patched,
+  });
+  // night / wet levels follow the game's clock and weather
+  (function tick() {
+    const h = G.state ? G.state.hour : 12, dark = G.render.darkness ? Math.min(1, G.render.darkness(h) / 0.68) : 0;
+    U.night.value = Math.max(0, Math.min(1, (dark - 0.25) / 0.6)); U.wet.value = G.render.wetness ? G.render.wetness() : 0;
+    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * 0.55; for (const p of pools) { if (!p.parent || !p.parent.parent) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
+    requestAnimationFrame(tick);
+  })();
+})();
