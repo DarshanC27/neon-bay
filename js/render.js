@@ -1702,7 +1702,7 @@
   function carShape(ty, L, Wd, bh) {
     const sporty = ty === "sports" || ty === "super", tall = ty === "suv" || ty === "pickup", van = ty === "van";
     const y0 = 3, h = L / 2, W2 = Wd / 2, wy = tall ? 4.2 : sporty ? 3.6 : van ? 3.7 : 3.45;
-    const pe = van ? 10 : tall ? 7 : sporty ? 4.2 : 5.5, pr = van ? 12 : tall ? 8 : sporty ? 4.8 : 6.5;
+    const pe = van ? 11 : tall ? 8.5 : sporty ? 5 : 7, pr = van ? 13 : tall ? 9.5 : sporty ? 6 : 8.5; // plan-view corner squareness (higher = crisper corners)
     const planU = (az, p) => Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, az / W2), p)), 1 / p);
     return { y0, top: y0 + bh, h, W2, wx: L * 0.32, wy, ra: wy + (sporty ? 0.9 : 1.1), pe, pr, sporty, tall, van,
       noseX: (z) => h * planU(Math.abs(z), pe), tailX: (z) => -h * planU(Math.abs(z), pr) };
@@ -1728,7 +1728,8 @@
       gz = [b0, rt, wt, b1, wt - (wt - rt) * (sporty ? 0.62 : 0.46)];
     }
     const topC = monoCurve(tp);
-    const kg = van ? 0.95 : sporty ? 0.82 : 0.86, nb = van ? 8 : 5.5, ng = van ? 7 : sporty ? 2.6 : 3.2;
+    // section exponents: nb = lower body (higher = flatter sides, tighter shoulder), ng = glasshouse; kg = tumblehome
+    const kg = van ? 0.95 : sporty ? 0.84 : 0.88, nb = van ? 11 : sporty ? 8 : 9.5, nbl = van ? 22 : 18, ng = van ? 8 : sporty ? 3.6 : 4.6;
     const flare = sporty ? 0.8 : tall ? 0.6 : 0.45;
     const fo = wx + ra * 0.55, ro = -wx - ra * 0.55, tuck = bh * (tall ? 0.3 : 0.26) + 1.4;
     const NS = 84, M = NA + NB, RS = 2 * M, pos = [], uv = [], st = [];
@@ -1744,7 +1745,8 @@
       const ymid = (yb + ys) / 2, hb = (ys - yb) / 2, wg = w * kg, thg = Math.acos(Math.min(1, Math.pow(kg, nb / 2)));
       const yB = ymid + hb * spow(Math.sin(thg), 2 / nb), gh = Math.max(yTop, yB) - yB;
       const half = [];
-      for (let k = 0; k <= NA; k++) { const th = -Math.PI / 2 + (thg + Math.PI / 2) * k / NA; half.push([w * spow(Math.cos(th), 2 / nb), ymid + hb * spow(Math.sin(th), 2 / nb)]); }
+      // below the waist the sides drop near-vertically to the sill / arch edge (nbl), so fenders cover the tyres like a real car's
+      for (let k = 0; k <= NA; k++) { const th = -Math.PI / 2 + (thg + Math.PI / 2) * k / NA, e = 2 / (th < 0 ? nbl : nb); half.push([w * spow(Math.cos(th), e), ymid + hb * spow(Math.sin(th), e)]); }
       for (let k = 1; k <= NB; k++) { const ph = Math.PI / 2 * k / NB; half.push([wg * spow(Math.cos(ph), 2 / ng), yB + gh * spow(Math.sin(ph), 2 / ng)]); }
       for (let j = 0; j < RS; j++) { const [z, y] = half[j <= M ? j : RS - j], zz = j <= M ? z : -z; pos.push(x, y, zz); uv.push(x + zz * 0.35, y); }
       st.push({ x, gh });
