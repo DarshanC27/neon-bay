@@ -26,6 +26,12 @@ with sync_playwright() as p:
     pr = pg.evaluate("G.ukRealism.props")
     check("bus shelters at real bus stops", pr["shelter"] > 10, pr)
     check("phone boxes and pillar boxes on pavements", pr["phone"] > 10 and pr["post"] > 10, pr)
+    lm = pg.evaluate("""(() => { const pos = (id) => { const o = G.ukLandmarks.find(id); if (!o) return null; const v = new THREE.Vector3(); o.getWorldPosition(v); return G.ukWorld.toLatLon(v.x, v.z); };
+        return { nelson: pos('nelson'), w: pos('fountainW'), e: pos('fountainE'), hidden: G.ukLandmarks.hidden }; })()""")
+    n = lm["nelson"] or {"lat": 0, "lon": 0}
+    check("Nelson's Column model at its real spot", abs(n["lat"] - 51.50774) < 0.0002 and abs(n["lon"] + 0.128022) < 0.0003, lm)
+    check("map's brick block under the column hidden", lm["hidden"] > 20, lm["hidden"])
+    check("both Trafalgar fountains built", bool(lm["w"] and lm["e"]), lm)
     check("ground grain shader on tiles", pg.evaluate("(() => { let n = 0; G.render.scene.traverse(o => { if (o.material && o.material.userData && o.material.userData.uk) n++; }); return n; })()") >= 9)
     pg.evaluate("G.state.hour = 13"); time.sleep(5)
     check("day: no night glow", pg.evaluate("G.ukRealism.uniforms.night.value") == 0)
