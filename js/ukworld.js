@@ -165,7 +165,8 @@
       // a jump no car can make in one frame is the game teleporting the player (new game, load, hospital): keep the
       // same real place under them and put them back on the nearest road, instead of treating it as travel
       if (G.state.started && Math.hypot(tgt.x - lastX, tgt.y - lastY) > 2000) {
-        const ll = inGame ? UKW.toLatLon(lastX, lastY) : START; inGame = true; // a new game starts at the start point, later jumps keep the real place for (const t of tiles.values()) dispose(t); tiles.clear(); rehash();
+        const ll = inGame ? UKW.toLatLon(lastX, lastY) : START; inGame = true; // a new game starts at the start point, later jumps keep the real place
+        for (const t of tiles.values()) dispose(t); tiles.clear(); rehash();
         OX = tgt.x; OY = tgt.y; ou = lonToU(ll.lon); ov = latToV(ll.lat); placed = false; shiftAll(-Math.round(tgt.x), -Math.round(tgt.y));
       }
       lastX = tgt.x; lastY = tgt.y;

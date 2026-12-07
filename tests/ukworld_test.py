@@ -37,6 +37,7 @@ with sync_playwright() as p:
     check("teleport re-anchors near origin", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"), pg.evaluate("[G.player.x, G.player.y]"))
     ll2 = pg.evaluate("G.ukWorld.toLatLon(G.player.x, G.player.y)")
     check("teleport keeps the real place", abs(ll2["lat"] - ll["lat"]) < 0.01 and abs(ll2["lon"] - ll["lon"]) < 0.01, ll2)
+    time.sleep(4); st2 = pg.evaluate("G.ukWorld.stats()"); check("tiles rebuilt after teleport", st2["tiles"] >= 9 and st2["placed"], st2)
     fps = pg.evaluate("G.fps"); check("fps >= 40", fps >= 40, fps)
     check("no page errors", not errs and not pg.evaluate("G.lastError"), errs[:3])
     b.close()
