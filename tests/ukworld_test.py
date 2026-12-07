@@ -25,13 +25,34 @@ with sync_playwright() as p:
     ll = pg.evaluate("G.ukWorld.toLatLon(G.player.x, G.player.y)")
     check("new game starts at Trafalgar Square", abs(ll["lat"] - 51.508) < 0.003 and abs(ll["lon"] + 0.1281) < 0.004, ll)
     check("player near the origin (float precision)", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"))
-    check("grid city's cars and people cleared", pg.evaluate("G.cars.filter(c => c !== G.player.car).length === 0 && G.peds.length === 0"))
+    check("grid city's cars and people cleared", pg.evaluate("G.peds.length === 0 && G.cars.every(c => c === G.player.car || c.driver === 'ai' || c.driver === 'police')"))
     check("street name shown", bool(pg.evaluate("G.world.districtAt(G.player.x, G.player.y)")))
     check("walls block (pointBlocked finds a wall)", pg.evaluate("""(() => { for (let r = 30; r < 3000; r += 30) for (let a = 0; a < 6.28; a += 0.4)
         if (G.world.pointBlocked(G.player.x + Math.cos(a) * r, G.player.y + Math.sin(a) * r)) return true; return false; })()"""))
     y0 = pg.evaluate("G.player.y")
     pg.keyboard.down("KeyW"); time.sleep(2); pg.keyboard.up("KeyW")
     check("player moves", pg.evaluate(f"Math.hypot(G.player.x, G.player.y - ({y0})) > 20"))
+    # ---- stage 2: road graph + traffic on real roads ----
+    rg = pg.evaluate("G.ukWorld.roads()")
+    check("road graph built from real roads", rg["nodes"] > 300 and rg["signals"] > 0 and rg["oneWayEdges"] > 0, rg)
+    rt = pg.evaluate("(() => { const W = G.world, a = W.nearestNode(G.player.x, G.player.y); for (const n of W.nodes) if (Math.hypot(n.x - a.x, n.y - a.y) > 1500) { const p = W.nodePath(a.id, n.id); if (p.length > 3) return p.length; } return 0; })()")
+    check("routes follow the real roads", rt > 3, rt)
+    for i in range(20):
+        time.sleep(1)
+        if pg.evaluate("G.cars.filter(c => c.driver === 'ai').length") >= 4: break
+    n_ai = pg.evaluate("G.cars.filter(c => c.driver === 'ai').length")
+    check("traffic spawns on real roads", n_ai >= 4, n_ai)
+    time.sleep(6)
+    tr = pg.evaluate("""(() => { const W = G.world, cars = G.cars.filter(c => c.driver === 'ai' && !c.wrecked); let moving = 0, left = 0, judged = 0, off = 0, inWall = 0;
+        for (const c of cars) { if (c.speed > 20) moving++; if (W.pointBlocked(c.x, c.y)) inWall++;
+          const f = W.nodes[c.ai.from], t = W.nodes[c.ai.to]; if (!f || !t || !(f.lw > 0)) continue; const ex = t.x - f.x, ey = t.y - f.y, l = Math.hypot(ex, ey);
+          if (l < 120 || c.ai.rev > 0) continue; const side = (ex * (c.y - f.y) - ey * (c.x - f.x)) / l, head = (Math.cos(c.a) * ex + Math.sin(c.a) * ey) / l;
+          if (Math.abs(side) > 60 || head < 0.9) { off++; continue; } judged++; if (side < -2) left++; }
+        return { cars: cars.length, moving, left, judged, off, inWall }; })()""")
+    check("traffic is driving", tr["moving"] >= max(2, tr["cars"] // 2), tr)
+    check("traffic keeps left (UK)", tr["judged"] == 0 or tr["left"] >= 0.8 * tr["judged"], tr)
+    check("traffic stays out of buildings", tr["inWall"] == 0, tr)
+    check("most traffic is on its road", tr["off"] <= max(2, (tr["off"] + tr["judged"]) // 3), tr)
     # a teleport (like a hospital respawn) re-anchors the map instead of being treated as travel
     pg.evaluate("G.player.x += 5e6; G.player.y += 5e6"); time.sleep(4)
     check("teleport re-anchors near origin", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"), pg.evaluate("[G.player.x, G.player.y]"))

@@ -136,12 +136,17 @@
   // ---------------- traffic AI ----------------
   function chooseNext(fromId, toId) {
     const to = W.nodes[toId], from = W.nodes[fromId];
+    if (!to || !from || !to.nb.length) return fromId;
     let opts = to.nb.filter((n) => n !== fromId);
     if (!opts.length) opts = to.nb;
-    const straight = opts.find((n) => { const m = W.nodes[n]; return Math.sign(m.x - to.x) === Math.sign(to.x - from.x) && Math.sign(m.y - to.y) === Math.sign(to.y - from.y); });
+    // "straight on" = the option closest to the current heading (roads meet at any angle on the real map)
+    const ex = to.x - from.x, ey = to.y - from.y, el = Math.hypot(ex, ey) || 1;
+    let straight, bestDot = 0.8;
+    for (const n of opts) { const m = W.nodes[n], mx = m.x - to.x, my = m.y - to.y, d = (mx * ex + my * ey) / ((Math.hypot(mx, my) || 1) * el); if (d > bestDot) { bestDot = d; straight = n; } }
     if (straight !== undefined && Math.random() < 0.5) return straight;
     return pick(opts);
   }
+  G.chooseNext = chooseNext;
   G.initTrafficAI = function (car, from, to) {
     car.driver = "ai";
     // each driver has a personality: cruising speed, following gap (seconds), how quickly they react to a green light
@@ -167,28 +172,36 @@
     if (car.wrecked) return;
     if (ai.rev > 0) { ai.rev -= dt; c.t = -1; c.s = ai.revSteer; c.hb = false; return; }
     const from = W.nodes[ai.from], to = W.nodes[ai.to];
+    if (!from || !to || !W.nodes[ai.next]) { c.t = car.vF > 5 ? -0.6 : 0; c.s = 0; return; } // road graph reloading (real UK map): wait
     ai.yield = G.ems ? G.ems.yieldFor(car, ai.yield || 0, dt) : 0;
-    const dx = Math.sign(to.x - from.x), dy = Math.sign(to.y - from.y), rx = -dy, ry = dx, lane = 34 + ai.yield * 16;
-    const along = (car.x - from.x) * dx + (car.y - from.y) * dy, segLen = Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+    // unit direction of the road (on the grid city this equals the old sign() axes; real roads run at any angle).
+    // W.LANE_SIDE: 1 = keep right (Neon Bay), -1 = keep left (UK). Nodes may carry their own lane offset (lw).
+    const ex = to.x - from.x, ey = to.y - from.y, segLen = Math.hypot(ex, ey) || 1, dx = ex / segLen, dy = ey / segLen;
+    const side = W.LANE_SIDE || 1, rx = -dy * side, ry = dx * side;
+    const lane = (from.lw !== undefined && to.lw !== undefined ? Math.min(from.lw, to.lw) : 34) + ai.yield * 16;
+    const along = (car.x - from.x) * dx + (car.y - from.y) * dy;
     const remaining = segLen - along;
     if (remaining < 62 && depth < 3) { ai.from = ai.to; ai.to = ai.next; ai.next = chooseNext(ai.from, ai.to); return G.trafficAI(car, dt, depth + 1); }
-    if (depth >= 3 || Math.abs((car.x - from.x) * rx + (car.y - from.y) * ry) > 300 || along < -300) { // lost: re-anchor on the nearest road
-      const n = W.nearestNode(car.x, car.y); ai.from = n.id; ai.to = pick(n.nb); ai.next = chooseNext(ai.from, ai.to);
+    if (depth >= 3 || Math.abs((car.x - from.x) * rx + (car.y - from.y) * ry) > (W.LOST_D || 300) || along < -(W.LOST_D || 300)) { // lost: re-anchor on the nearest road
+      const n = W.nearestNode(car.x, car.y); ai.from = n.id; ai.to = n.nb[0];
+      let bd = -2; // the road out of that junction that points the way the car is facing
+      for (const id of n.nb) { const m = W.nodes[id], d = (Math.cos(car.a) * (m.x - n.x) + Math.sin(car.a) * (m.y - n.y)) / (Math.hypot(m.x - n.x, m.y - n.y) || 1); if (d > bd) { bd = d; ai.to = id; } }
+      ai.next = chooseNext(ai.from, ai.to); // steers from the new road next frame
     }
     const look = Math.min(along + 80, segLen + 20);
     const ax = from.x + dx * look + rx * lane, ay = from.y + dy * look + ry * lane;
     c.s = clamp(angDiff(car.a, Math.atan2(ay - car.y, ax - car.x)) * 2.4, -1, 1);
     const nx = W.nodes[ai.next];
-    const turning = !(Math.sign(nx.x - to.x) === dx && Math.sign(nx.y - to.y) === dy);
+    const nex = nx.x - to.x, ney = nx.y - to.y, nl = Math.hypot(nex, ney) || 1, tdx = nex / nl, tdy = ney / nl;
+    const turning = dx * tdx + dy * tdy < 0.9; // a bend of more than ~25 degrees
     // indicate ~4 s before the turn (sign of the cross product = which side), and while pulled over for a siren
-    const tdx = Math.sign(nx.x - to.x), tdy = Math.sign(nx.y - to.y);
     car.blink = ai.yield > 0.3 ? 1 : turning && remaining < 340 ? (dx * tdy - dy * tdx > 0 ? 1 : -1) : 0;
     let want = ai.cruise;
     if (turning) want = Math.min(want, 95 + Math.max(0, remaining - 120) * 0.55); // slow down progressively for the corner
     if (ai.yield > 0.3) want = Math.min(want, 40); // pulled over for an emergency vehicle
     // traffic lights: brake smoothly to the stop line on red (or on amber when there's room to stop); never stop inside the junction
     if (to.sig && remaining < 260 && remaining > T + 30) { // only before the stop line: once past it, clear the junction
-      const st = W.signalState(to, dx !== 0, G.time), stopAt = remaining - (T + 34);
+      const st = W.signalState(to, Math.abs(dx) > Math.abs(dy), G.time), stopAt = remaining - (T + 34);
       const stop = st === "r" || (st === "y" && stopAt > 45);
       if (stop) want = Math.min(want, Math.max(0, stopAt * 1.7));
       ai.atLight = want === 0;
@@ -211,7 +224,16 @@
     c.t = err > 0 ? clamp(err / 45, 0.08, 1) : err < -14 ? clamp(err / 60, -1, -0.15) : 0.08;
     if (want === 0) c.t = v > 8 ? clamp(-v / 60, -1, -0.35) : 0;
     c.hb = false;
-    if (want > 40 && car.speed < 6 && !ai.atLight) { ai.stuck += dt; if (ai.stuck > 2.4) { ai.stuck = 0; ai.rev = 1.1; ai.revSteer = -c.s || 1; } } else ai.stuck = 0;
+    // stuck = flooring it but crawling (pressed on a wall, an arch over the road, a kerb corner): back off and steer
+    // away; stuck again on the same stretch = this way is blocked, so turn round onto the road we came from
+    if (want > 40 && c.t > 0.6 && car.speed < 20 && !ai.atLight) {
+      ai.stuck += dt;
+      if (ai.stuck > 2.4) {
+        ai.stuck = 0; ai.rev = 1.1; ai.revSteer = -c.s || 1;
+        ai.stuckN = ai.stuckEdge === ai.to ? (ai.stuckN || 0) + 1 : 1; ai.stuckEdge = ai.to;
+        if (ai.stuckN >= 2 && W.nodes[ai.from] && W.nodes[ai.to].nb.includes(ai.from)) { const f = ai.from; ai.from = ai.to; ai.to = f; ai.next = chooseNext(ai.from, ai.to); ai.stuckN = 0; }
+      }
+    } else ai.stuck = 0;
   };
 
   // ---------------- police AI ----------------
@@ -301,7 +323,7 @@
   // ---------------- spawning ----------------
   G.copTarget = () => [0, 1, 2, 3, 5, 6][WANT.stars];
   G.manageSpawns = function () {
-    if (G.UK) return; // the real UK map has no traffic or pedestrians until the road graph lands (stage 2)
+    if (G.UK && !(G.ukWorld && G.ukWorld.hasRoads())) return; // real UK map: wait for its road graph (js/ukworld.js)
     const tgt = P.car || P;
     // despawn far stuff
     for (const c of G.cars) {
@@ -333,8 +355,8 @@
         G.cars.push(car);
       }
     }
-    // pedestrians
-    if (G.peds.length < G.settings.peds) {
+    // pedestrians (not yet on the real UK map: they need the footpath graph)
+    if (!G.UK && G.peds.length < G.settings.peds) {
       const [pbx, pby] = blockOfPoint(tgt.x, tgt.y);
       const bx = pbx + randi(-2, 2), by = pby + randi(-2, 2);
       if (!isBlock(bx, by)) return;
