@@ -12,7 +12,7 @@ with sync_playwright() as p:
     pg = ctx.new_page()
     pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
     pg.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
-    pg.goto((ROOT / "index.html").as_uri() + "?touch=1"); time.sleep(2.5)
+    pg.goto((ROOT / "index.html").as_uri() + "?touch=1&world=grid"); time.sleep(2.5)
     js = pg.evaluate
     shot = lambda n: pg.screenshot(path=str(OUT / f"{n}.png"))
     check("touch mode detected", js("G.touch.on && G.settings.mobile"))

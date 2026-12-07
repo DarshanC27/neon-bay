@@ -27,7 +27,7 @@ with sync_playwright() as p:
         pg = ctx.new_page()
         pg.on("console", lambda m, n=name: m.type == "error" and errs.append(f"{n}: {m.text}"))
         pg.on("pageerror", lambda e, n=name: errs.append(f"{n} pageerror: {e}"))
-        pg.goto(f"{URL}/?room={ROOM}&name={name}")
+        pg.goto(f"{URL}/?world=grid&room={ROOM}&name={name}")
         pages.append(pg)
     A, B = pages
     check("both connect", wait(lambda: A.evaluate("G.net.on") and B.evaluate("G.net.on") and B.evaluate("G.net.peers.size") == 1))

@@ -34,7 +34,7 @@ with sync_playwright() as p:
     for name, uk in [("Alice", True), ("Bob", True), ("Gina", False)]:
         pg = b.new_page(viewport={"width": 960, "height": 540})
         pg.on("pageerror", lambda e, n=name: errs.append(f"{n}: {e}"))
-        pg.goto(f"{URL}/index.html?{'world=uk&' if uk else ''}room={ROOM}&name={name}")
+        pg.goto(f"{URL}/index.html?{'world=uk' if uk else 'world=grid'}&room={ROOM}&name={name}")
         pages[name] = pg
     A, B, C = pages["Alice"], pages["Bob"], pages["Gina"]
     check("all three connect", wait(lambda: all(pg.evaluate("G.net.on && G.net.peers.size === 2") for pg in pages.values()), 40), A.evaluate("G.net.mode"))

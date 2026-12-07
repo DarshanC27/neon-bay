@@ -50,5 +50,10 @@ districtAt 7, cityAt 7, helipads 6, decor 6, tileAt 5, marinas 5, then smaller o
    and real-map players in one room are not drawn in each other's world. Also fixed: every ~3 km recentre was
    mistaken for a teleport and reloaded the whole map.
 6. **Switch over.** UK becomes the default map; the grid city and its assets are removed.
+   *Status 2026-12-07 (6):* the real UK is the default map. `?world=grid` (and an offline device or a page opened as
+   a file) still plays the old city, which the older test suites pin, so it is kept, not removed, for now. People now
+   walk the real pavements (both sides of residential streets up to A roads, not service alleys, motorways or bridge
+   decks), take corners, keep left, stop to chat, and look both ways before crossing side streets. Long straight
+   roads now get race checkpoints along them.
 7. **Terrain.** Real heights for cars, people, physics and camera.
 8. **Realism passes.** Facades by building type, street furniture, car bodies and paint, lighting.

@@ -11,7 +11,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1280, "height": 720})
     pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
     pg.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
-    pg.goto((ROOT / "index.html").as_uri()); time.sleep(2.5)
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); time.sleep(2.5)
     pg.evaluate("localStorage.clear()"); pg.click("text=NEW GAME"); time.sleep(2.5)
     js = pg.evaluate
     js("G.debug.tp('velvet'); G.debug.setTime(13)"); time.sleep(1)

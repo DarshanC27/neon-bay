@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1600, "height": 900})
     pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
     pg.on("pageerror", lambda e: errs.append("pageerror: " + str(e)))
-    pg.goto((ROOT / "index.html").as_uri()); time.sleep(3); pg.screenshot(path=str(OUT / "30_title3d.png"))
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); time.sleep(3); pg.screenshot(path=str(OUT / "30_title3d.png"))
     pg.click("text=NEW GAME"); time.sleep(2)
     js(pg, "G.debug.setTime(13)")
     # transform via C

@@ -9,7 +9,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 800, "height": 450})
     pg.set_default_timeout(180000)
     errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
-    pg.goto((ROOT / "index.html").as_uri()); pg.wait_for_function("window.G && G.world && G.ui && G.render", timeout=180000)
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); pg.wait_for_function("window.G && G.world && G.ui && G.render", timeout=180000)
     mods = pg.evaluate("['police','director','contacts','missions','campaign','audio','controls'].filter(k => !G[k])")
     check("all game modules loaded", not mods, mods)
     check("title screen shown", pg.evaluate("document.getElementById('title').classList.contains('on')"))

@@ -18,7 +18,7 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-URL = f"http://127.0.0.1:{srv.server_address[1]}/index.html"
+URL = f"http://127.0.0.1:{srv.server_address[1]}/index.html?world=grid"
 
 MEASURE = """(secs) => new Promise((res) => { let n = 0; const t0 = performance.now();
   const f = () => { n++; const t = performance.now() - t0; if (t < secs * 1000) requestAnimationFrame(f); else res(Math.round(n / (t / 1000) * 10) / 10); };

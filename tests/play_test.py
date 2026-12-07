@@ -3,7 +3,7 @@ import sys, time, pathlib
 from playwright.sync_api import sync_playwright
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "screenshots"; OUT.mkdir(exist_ok=True)
-URL = (ROOT / "index.html").as_uri()
+URL = (ROOT / "index.html").as_uri() + "?world=grid"
 errs = []
 def shot(pg, name): pg.screenshot(path=str(OUT / f"{name}.png"))
 def js(pg, code): return pg.evaluate(code)

@@ -56,7 +56,7 @@ errs = []
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome", headless=True); pg = b.new_page(viewport={"width": 1600, "height": 900})
     pg.on("pageerror", lambda e: errs.append(str(e))); pg.on("console", lambda m: m.type == "error" and errs.append(m.text))
-    pg.goto((ROOT / "index.html").as_uri()); time.sleep(2.5); pg.click("text=NEW GAME"); time.sleep(2)
+    pg.goto((ROOT / "index.html").as_uri() + "?world=grid"); time.sleep(2.5); pg.click("text=NEW GAME"); time.sleep(2)
     v = pg.evaluate(VALIDATE)
     print("BUILD:", v["count"], "missions | step kinds:", json.dumps(v["kinds"]), "| problems:", v["bad"] or "none", flush=True)
     pg.evaluate(DRIVER)
