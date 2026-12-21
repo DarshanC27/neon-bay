@@ -1,11 +1,10 @@
 # Real UK map inside the main game (index.html?world=uk). Needs internet (OpenFreeMap tiles).
 import sys, time, pathlib, threading, functools, http.server, socketserver
 from playwright.sync_api import sync_playwright
+import testserver
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-class Q(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(ROOT)))
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 ok = 0; total = 0
 def check(name, cond, info=""):
@@ -112,6 +111,17 @@ with sync_playwright() as p:
     before = pg.evaluate("G.ukWorld.stats()"); pg.evaluate("G.ukWorld._shift(18000, -6000)"); time.sleep(1.5)
     after = pg.evaluate("G.ukWorld.stats()")
     check("recentring keeps the loaded map (no re-anchor and reload every 3 km)", after["anchors"] == before["anchors"] and after["tiles"] >= before["tiles"] - 1, [before, after])
+    # travel 5 km east through the game's own update (not _shift): each ~3 km recentre happens once and keeps the real place
+    time.sleep(3)
+    s0 = pg.evaluate("({ ll: G.ukWorld.toLatLon(G.player.x, G.player.y), st: G.ukWorld.stats(), x: G.player.x, y: G.player.y })")
+    pg.evaluate("window.__go = setInterval(() => { G.player.x += 300; }, 250)"); time.sleep(25); pg.evaluate("clearInterval(__go)")
+    s1 = pg.evaluate("({ ll: G.ukWorld.toLatLon(G.player.x, G.player.y), st: G.ukWorld.stats(), x: G.player.x, y: G.player.y })")
+    km = (s1["ll"]["lon"] - s0["ll"]["lon"]) * 111.32 * 0.6225  # cos(51.5 deg)
+    check("a 5 km drive recentres once or twice, not every frame", 1 <= s1["st"]["shifts"] - s0["st"]["shifts"] <= 2, [s0["st"], s1["st"]])
+    check("after 5 km the player was brought back (game units stay small)", abs(s1["x"] - s0["x"]) < 20000 and abs(s1["y"] - s0["y"]) < 20000, [s0["x"], s1["x"]])
+    check("after 5 km east the real place is ~5 km east (not across the country)", 3.5 < km < 6 and abs(s1["ll"]["lat"] - s0["ll"]["lat"]) < 0.01, [s0["ll"], s1["ll"], round(km, 2)])
+    time.sleep(6); st3 = pg.evaluate("G.ukWorld.stats()")
+    check("tiles load around the new place", st3["tiles"] >= 9 and st3["busy"] == 0 and st3["anchors"] == s0["st"]["anchors"], st3)
     check("no page errors", not errs and not pg.evaluate("G.lastError"), errs[:3])
     pg.close()
     # stage 6: the real map is the default; ?world=grid still plays the old city

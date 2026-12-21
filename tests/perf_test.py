@@ -9,14 +9,13 @@ Fails when any scene is more than 15% slower than the baseline, or below the 40 
 Headless numbers depend on the machine: keep one baseline per machine (CI uses its own, see .github/workflows)."""
 import json, os, sys, time, pathlib, threading, functools, http.server, socketserver
 from playwright.sync_api import sync_playwright
+import testserver
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent; OUT = ROOT / "screenshots"; OUT.mkdir(exist_ok=True)
 BASE = pathlib.Path(os.environ.get("PERF_BASELINE", ROOT / "tests" / "perf_baseline.json"))
 TOL, FLOOR = 0.15, 40
 
-class Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT)))
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{srv.server_address[1]}/index.html?world=grid"
 

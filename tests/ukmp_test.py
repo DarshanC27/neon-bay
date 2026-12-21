@@ -4,13 +4,12 @@
 # Default: serves the game itself, so the room runs peer-to-peer. MP_URL=http://localhost:8005 tests mp_server.py.
 import os, time, pathlib, threading, functools, http.server, socketserver
 from playwright.sync_api import sync_playwright
+import testserver
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL = os.environ.get("MP_URL")
 if not URL:
-    class Q(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *a): pass
-    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(ROOT)))
+    srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     URL = f"http://127.0.0.1:{srv.server_address[1]}"
 ROOM = "ukmp%d" % (time.time() % 100000)

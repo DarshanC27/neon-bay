@@ -522,7 +522,8 @@
       }
       lastX = tgt.x; lastY = tgt.y;
       if (Math.hypot(tgt.x - OX, tgt.y - OY) > 3000 * S) { // ~3 km out: shift everything back so the player is near the origin
-        const dx = Math.round(OX - tgt.x), dy = Math.round(OY - tgt.y); ou -= dx / (scale * S); ov -= dy / (scale * S); shiftAll(dx, dy);
+        const dx = Math.round(OX - tgt.x), dy = Math.round(OY - tgt.y); ou -= dx / (scale * S); ov -= dy / (scale * S);
+        OX -= dx; OY -= dy; shiftAll(dx, dy); // the new origin is where the player is; the shift brings it (and them) back to OX, OY
       }
       const [cx, cy] = tileOf(tgt.x, tgt.y), R = tgt.z > 400 ? 2 : 1, list = [];
       for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) list.push([dx * dx + dy * dy, cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy))]);
@@ -564,7 +565,7 @@
         for (const n of t.names) { const a = n.p; for (let i = 0; i < a.length - 2; i += 2) { const d = segD(x, y, { x0: gx + a[i] * S, y0: gy + a[i + 1] * S, x1: gx + a[i + 2] * S, y1: gy + a[i + 3] * S }); if (d < bd) { bd = d; best = n.n; } } } }
       return best;
     },
-    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed, anchors }; },
+    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed, anchors, shifts: shiftN }; },
     attribution: "© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles",
   });
 })();

@@ -2,12 +2,11 @@
 # Needs internet (OpenFreeMap tiles). Reuses the campaign autopilot from campaign_test.py.
 import sys, re, time, pathlib, threading, functools, http.server, socketserver
 from playwright.sync_api import sync_playwright
+import testserver
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DRIVER = re.search(r'DRIVER = r"""(.*?)"""', (ROOT / "tests" / "campaign_test.py").read_text(encoding="utf-8"), re.S).group(1)
-class Q(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(ROOT)))
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 ok = 0; total = 0
 def check(name, cond, info=""):

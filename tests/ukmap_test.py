@@ -1,10 +1,9 @@
 # Minimap, full map and GPS on the real UK map (stage 4). Needs internet.
 import sys, time, pathlib, threading, functools, http.server, socketserver
 from playwright.sync_api import sync_playwright
+import testserver
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-class Q(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(ROOT)))
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 ok = total = 0
 def check(name, cond, info=""):
