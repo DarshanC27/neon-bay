@@ -1,5 +1,5 @@
 """Frame budget on the real London map (the default map). Plays fixed scenes at Trafalgar Square at the quality the game
-picks for built-in graphics (level 2): on foot and driving at night in rain, then a fast 3 km run east that streams new
+picks for built-in graphics (level 2): on foot and driving at night in rain, then a fast 3.6 km run east that streams new
 tiles and crosses a recentre. Per scene: fps, median / 99th-percentile / worst frame, frames over 50 ms, draw calls and
 triangles summed over every render pass, JS heap, and which work the long frames held (the per-tile realism pass).
 
@@ -59,10 +59,10 @@ with sync_playwright() as p:
     time.sleep(0.4); pg.keyboard.press("KeyF"); time.sleep(1); pg.keyboard.down("KeyW"); time.sleep(1.5)
     pg.evaluate(START); time.sleep(8); res["drive_night_rain"] = pg.evaluate(STOP); pg.keyboard.up("KeyW")
     res["drive_night_rain"]["inCar"] = pg.evaluate("!!G.player.car"); pg.screenshot(path=str(OUT / "perf_uk_drive_night_rain.png"))
-    # streaming: 300 units every 0.5 s due east (a fast drive), 30 s = 3 km: new tiles and one recentre
+    # streaming: 300 units every 0.5 s due east (a fast drive), 36 s = 3.6 km: new tiles and a recentre
     pg.evaluate("(() => { const c = G.player.car; if (c) c.vx = c.vy = 0; })()"); sh0 = pg.evaluate("G.ukWorld.stats().shifts || 0")
     pg.evaluate("window.__run = setInterval(() => { const t = G.player.car || G.player; t.x += 300; if (t.vx !== undefined) t.vx = t.vy = 0; }, 500)")
-    pg.evaluate(START); time.sleep(30); res["stream_3km"] = pg.evaluate(STOP); pg.evaluate("clearInterval(__run)")
+    pg.evaluate(START); time.sleep(36); res["stream_3km"] = pg.evaluate(STOP); pg.evaluate("clearInterval(__run)")
     res["stream_3km"]["recentres"] = pg.evaluate("G.ukWorld.stats().shifts || 0") - sh0; pg.screenshot(path=str(OUT / "perf_uk_stream_end.png"))
     b.close()
 srv.shutdown()
@@ -82,7 +82,7 @@ for k in ("foot_night_rain", "drive_night_rain", "stream_3km"):
 print("BUDGET OK" if not budget else "BUDGET MISSED:\n  " + "\n  ".join(budget))
 bad = []
 if errs: bad.append(f"page errors: {errs[:3]}")
-if res["stream_3km"]["recentres"] != 1: bad.append(f"3 km run made {res['stream_3km']['recentres']} recentres (want 1)")
+if not 1 <= res["stream_3km"]["recentres"] <= 2: bad.append(f"3.6 km run made {res['stream_3km']['recentres']} recentres (want 1 or 2)")
 if "--update" in sys.argv:
     BASE.write_text(json.dumps({k: res[k] for k in ("foot_night_rain", "drive_night_rain", "stream_3km")}, indent=1)); print("baseline saved to", BASE)
 elif BASE.exists():

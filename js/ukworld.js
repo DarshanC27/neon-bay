@@ -47,15 +47,16 @@
   const tileX = (tx) => OX + (tx / 2 ** Z - ou) * scale * S, tileY = (ty) => OY + (ty / 2 ** Z - ov) * scale * S;
   const tileOf = (x, y) => [Math.floor((ou + (x - OX) / (scale * S)) * 2 ** Z), Math.floor((ov + (y - OY) / (scale * S)) * 2 ** Z)];
 
+  const buildQ = [], showQ = [], dressQ = []; // tiles from the workers wait here; one is built (or dressed) per frame
   function want(tx, ty, ring) {
     const key = tx + "/" + ty; if (tiles.has(key)) return;
     const t = { key, tx, ty, ready: false, group: null, myGen: gen, segs: [] };
     tiles.set(key, t);
     const mob = G.settings && G.settings.mobile, texSize = ring === 0 ? (mob ? 1024 : 2048) : mob ? 512 : 1024;
-    run({ z: Z, x: tx, y: ty, k: scale / C, texSize, detail: ring <= 1, flat: true }).then((r) => {
+    run({ z: Z, x: tx, y: ty, k: scale / C, texSize, detail: ring <= 1, flat: true, street: !!G.ukRealism, mob: !!mob }).then((r) => {
       if (t.myGen !== gen || tiles.get(key) !== t) { if (r.texture && r.texture.close) r.texture.close(); return; }
       if (r.error) { t.failed = true; t.error = r.error; return; }
-      build(t, r);
+      buildQ.push([t, r]); // built in update(), one tile per frame: two tiles landing together no longer stall one frame
     });
   }
 
@@ -91,8 +92,9 @@
     const Wl = r.walls;
     for (let i = 0; i < Wl.length; i += 5) t.segs.push({ kind: "seg", x0: 0, y0: 0, x1: 0, y1: 0, mx0: Wl[i], mz0: Wl[i + 1], mx1: Wl[i + 2], mz1: Wl[i + 3], height: Wl[i + 4] * S, h3: Wl[i + 4] * S, i: 0 });
     Object.assign(t, { group, T: r.T, names: r.names, roadLines: r.roadLines, footLines: r.footLines, pois: r.pois || [], ready: true, tex: r.texture });
-    placeSegs(t); scene.add(group); rgDirty = true;
-    if (G.ukRealism) G.ukRealism.tile(t, r); // realism pass adds to the tile's group (js/ukrealism.js)
+    placeSegs(t); rgDirty = true;
+    group.visible = false; scene.add(group); try { renderer.initTexture(tex); } catch (e) { /* uploads on first draw instead */ } // the ground texture goes up to the GPU this frame; the meshes when shown (next frame)
+    showQ.push(t); if (G.ukRealism) dressQ.push([t, r]); // realism pass adds to the tile's group (js/ukrealism.js), on a later frame
   }
   // (re)compute a tile's segments in game units and add them to the collision hash
   let segId = 0;
@@ -105,6 +107,12 @@
     }
   }
   function rehash() { segs.clear(); for (const t of tiles.values()) if (t.ready) placeSegs(t); }
+  function unplaceSegs(t) { // take one tile's walls out of the collision hash (cheaper than rebuilding it for every tile)
+    for (const s of t.segs) {
+      const cx0 = Math.floor(Math.min(s.x0, s.x1) / CELL), cx1 = Math.floor(Math.max(s.x0, s.x1) / CELL), cy0 = Math.floor(Math.min(s.y0, s.y1) / CELL), cy1 = Math.floor(Math.max(s.y0, s.y1) / CELL);
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) { const k = cx * 65536 + cy, a = segs.get(k); if (!a) continue; const i = a.indexOf(s); if (i >= 0) { a[i] = a[a.length - 1]; a.pop(); if (!a.length) segs.delete(k); } }
+    }
+  }
   function dispose(t) {
     t.dead = true; if (!t.group) return; rgDirty = true;
     scene.remove(t.group);
@@ -528,10 +536,12 @@
       const [cx, cy] = tileOf(tgt.x, tgt.y), R = tgt.z > 400 ? 2 : 1, list = [];
       for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) list.push([dx * dx + dy * dy, cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy))]);
       list.sort((a, b) => a[0] - b[0]); for (const [, x, y, ring] of list) want(x, y, ring);
-      let dropped = false;
-      for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { dispose(t); tiles.delete(t.key); dropped = true; }
-      if (dropped) rehash();
-      if (rgDirty && !rgJob && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; } // at most once a second
+      for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { if (t.ready) unplaceSegs(t); dispose(t); tiles.delete(t.key); }
+      // at most once a second, and once every tile that has arrived is in (pavements by a neighbour's walls are checked against them)
+      if (rgDirty && !rgJob && !buildQ.length && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; }
+      if (showQ.length) { const t = showQ.shift(); if (!t.dead) t.group.visible = true; }
+      else if (buildQ.length) { const [t, r] = buildQ.shift(); if (t.myGen === gen && tiles.get(t.key) === t) build(t, r); else if (r.texture && r.texture.close) r.texture.close(); }
+      else if (dressQ.length) { const [t, r] = dressQ.shift(); if (!t.dead) G.ukRealism.tile(t, r); }
       if (rgJob) { // a few ms per frame; a recentre mid-build makes its coordinates stale, so it starts again
         if (rgShift !== shiftN) { rgJob = null; rgDirty = true; }
         else { const t0 = performance.now(); let k = 0; rgDL = t0 + 2; while (rgJob && performance.now() - t0 < 2) { if (rgJob.next().done) rgJob = null; k++; } rgSlice = Math.max(rgSlice, performance.now() - t0); }
@@ -565,7 +575,7 @@
         for (const n of t.names) { const a = n.p; for (let i = 0; i < a.length - 2; i += 2) { const d = segD(x, y, { x0: gx + a[i] * S, y0: gy + a[i + 1] * S, x1: gx + a[i + 2] * S, y1: gy + a[i + 3] * S }); if (d < bd) { bd = d; best = n.n; } } } }
       return best;
     },
-    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed, anchors, shifts: shiftN }; },
+    stats() { let n = 0, s = 0; for (const t of tiles.values()) if (t.ready) { n++; s += t.segs.length; } return { tiles: n, segs: s, busy: [...tiles.values()].filter((t) => !t.ready && !t.failed).length + showQ.length + dressQ.length, failed: [...tiles.values()].filter((t) => t.failed).map((t) => t.error)[0] || null, placed, anchors, shifts: shiftN }; },
     attribution: "© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles",
   });
 })();

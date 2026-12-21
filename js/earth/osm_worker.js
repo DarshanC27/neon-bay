@@ -123,6 +123,10 @@ self.onmessage = async (ev) => {
     const layers = vbuf ? decodeTile(vbuf) : {};
     const out = build(layers, dem, T, texSize, detail);
     out.id = id;
+    if (ev.data.street) { // the main game's street furniture is placed here too, off the main thread (js/uktilework.js)
+      if (typeof UKTileWork === "undefined") importScripts("../uktilework.js");
+      const st = UKTileWork.street(out, ev.data.mob); out.transfer.push(...st.transfer); delete st.transfer; out.street = st;
+    }
     self.postMessage(out, out.transfer);
   } catch (e) { self.postMessage({ id, error: String(e && e.message || e) }); }
 };

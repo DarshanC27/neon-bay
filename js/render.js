@@ -1253,16 +1253,33 @@
     withEnv(groundMat, ibl ? ambNow : 0.12); withEnv(seaMat, 1.2);
     refreshEnv();
   }
-  function refreshEnv() {
-    const old = envRT; envRT = pmrem.fromScene(envScene, 0.015, 0.1, 100);
+  function useEnv(rt) {
+    const old = envRT; envRT = rt;
     for (const m of envMats) { const had = !!m.envMap; m.envMap = envRT.texture; if (!had) m.needsUpdate = true; }
     if (ibl) scene.environment = envRT.texture;
     if (old) old.dispose();
     envRefreshes++;
   }
+  function refreshEnv() { useEnv(pmrem.fromScene(envScene, 0.015, 0.1, 100)); } // at start: all at once
+  // Later refreshes are spread out: a small (64 px) sky cube is drawn one face per frame, then blurred into the
+  // lighting map. Doing it all in one frame (a 256 px cube and ~45 passes) stalled the game for 50-100 ms each time
+  // the light changed, about every 40 s of play. The lighting map is soft anyway, so the smaller cube looks the same.
+  let envCube = null, envCam = null, envFace = -1;
+  function stepEnv() {
+    if (envFace < 0) return;
+    if (!envCube) { envCube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType }); envCam = new THREE.CubeCamera(0.1, 100, envCube); envScene.add(envCam); }
+    const prevRT = renderer.getRenderTarget(), prevTM = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping;
+    try {
+      if (envFace < 6) {
+        if (envFace === 0) { envCam.coordinateSystem = renderer.coordinateSystem || THREE.WebGLCoordinateSystem; envCam.updateCoordinateSystem(); envCam.updateMatrixWorld(true); }
+        renderer.setRenderTarget(envCube, envFace); renderer.render(envScene, envCam.children[envFace]); envFace++;
+      } else { envFace = -1; useEnv(pmrem.fromCubemap(envCube.texture)); }
+    } finally { renderer.setRenderTarget(prevRT); renderer.toneMapping = prevTM; }
+  }
   let envRefreshes = 0, envKey = "";
   R.envRefreshes = () => envRefreshes;
   function updateEnv(dt, n01, sunDir, sunCol, dusk) {
+    stepEnv();
     envGlow.material.opacity = Math.min(1, n01 * 1.1);
     envSun.visible = sunDir.y > -0.05; envSun.position.copy(sunDir).multiplyScalar(30); envSun.material.color.copy(sunCol).multiplyScalar(1.5 + dusk);
     ambientLevel(n01);
@@ -1272,7 +1289,7 @@
     // re-render the reflection map only when the sky really changed (time of day moved on, or the weather did)
     // (each refresh stalls a frame for 30-100 ms, so only a visible change counts: ~40 game minutes, or a clear shift in light / rain)
     const key = Math.round(G.state.hour * 1.5) + "|" + Math.round(G.weather.rain * 4) + "|" + Math.round(n01 * 6);
-    if (key !== envKey) { envKey = key; refreshEnv(); }
+    if (key !== envKey) { envKey = key; if (envFace < 0) envFace = 0; } // drawn over the next 7 frames (stepEnv)
   }
   function buildClouds() {
     cloudTex = canvasTex(512, 512, (g) => {

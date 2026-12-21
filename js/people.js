@@ -48,7 +48,9 @@
     let hipY = 0.94; scene.traverse((o) => { if (o.isBone && o.name === "Hips") hipY = o.position.y; });
     cast[key] = { scene, hipY }; P.ready = true;
     if (G.render && G.render.warm) G.render.warm(scene);
-    if (G.render && G.render.warmShadow && !P.shadowWarmed) { P.shadowWarmed = true; G.render.warmShadow(THREE.SkeletonUtils.clone(scene)); } // every body shares the same two shadow shaders
+    // each body spends two frames out of sight in the shadow box as it loads: its shadow shaders (hair cards need their own)
+    // compile and its meshes go up to the GPU now, not the first time that person walks on screen (a 80-160 ms stall)
+    if (G.render && G.render.warmShadow) G.render.warmShadow(THREE.SkeletonUtils.clone(scene));
   }
   P.pick = function (key, role) {
     const list = (ROLE[role] || CIVILIANS).filter((k) => cast[k]); if (!list.length) return null;
