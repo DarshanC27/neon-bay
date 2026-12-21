@@ -193,15 +193,22 @@
       const ground = t.group.children[0]; if (ground && ground.material && ground.material.map) patchGround(ground.material);
       if (G.ukLandmarks) G.ukLandmarks.tile(t, r); // real landmark models replace the map's blocks (js/uklandmarks.js)
       const st = r.street; if (!st) return; // placed in the map worker (js/uktilework.js)
-      if (st.kerbs.pos.length) { const kg = new THREE.BufferGeometry(); kg.setAttribute("position", new THREE.BufferAttribute(st.kerbs.pos, 3)); kg.setAttribute("normal", new THREE.BufferAttribute(st.kerbs.nor, 3)); kg.computeBoundingSphere();
-        const k = new THREE.Mesh(kg, props.kerbMat); k.receiveShadow = true; t.group.add(k); UR.kerbTris += kg.attributes.position.count / 3; }
       UR.props.shelter += instanced(props.shelter, props.mat, st.shelter, t.group); UR.props.phone += instanced(props.phone, props.mat, st.phone, t.group); UR.props.post += instanced(props.post, props.mat, st.post, t.group);
-      const L = st.lamps, n = L.length / 3; if (!n) return;
-      const poles = new THREE.InstancedMesh(poleGeo, poleMat, n), heads = new THREE.InstancedMesh(lampGeo, headMat, n), pool = new THREE.InstancedMesh(poolGeo, poolMat, n), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-      for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.compose(new THREE.Vector3(L[i * 3], 0, L[i * 3 + 1]), q, one); poles.setMatrixAt(i, m); heads.setMatrixAt(i, m); pool.setMatrixAt(i, m); }
-      poles.computeBoundingSphere(); heads.computeBoundingSphere();
-      pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pools.add(pool); pool.addEventListener("removed", () => pools.delete(pool));
-      t.group.add(poles, heads, pool); UR.lampTotal += n;
+      // kerbs and lamps come in pieces of the tile: js/ukworld.js shows each piece when it is in reach (userData.cull)
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
+      for (const pc of st.pieces) {
+        const g = new THREE.Group(); g.userData.cull = pc.sphere; g.userData.hold = true; g.visible = false;
+        if (pc.kerbPos.length) { const kg = new THREE.BufferGeometry(); kg.setAttribute("position", new THREE.BufferAttribute(pc.kerbPos, 3)); kg.setAttribute("normal", new THREE.BufferAttribute(pc.kerbNor, 3)); kg.computeBoundingSphere();
+          const k = new THREE.Mesh(kg, props.kerbMat); k.receiveShadow = true; g.add(k); UR.kerbTris += kg.attributes.position.count / 3; }
+        const L = pc.lamps, n = L.length / 3;
+        if (n) {
+          const poles = new THREE.InstancedMesh(poleGeo, poleMat, n), heads = new THREE.InstancedMesh(lampGeo, headMat, n), pool = new THREE.InstancedMesh(poolGeo, poolMat, n);
+          for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.compose(v.set(L[i * 3], 0, L[i * 3 + 1]), q, one); poles.setMatrixAt(i, m); heads.setMatrixAt(i, m); pool.setMatrixAt(i, m); }
+          poles.computeBoundingSphere(); heads.computeBoundingSphere(); pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pool.userData.tile = t; pools.add(pool);
+          g.add(poles, heads, pool); UR.lampTotal += n;
+        }
+        t.group.add(g);
+      }
     },
     lampTotal: 0, kerbTris: 0, props: { shelter: 0, phone: 0, post: 0 }, facadePatched: () => patched, colored,
   });
@@ -209,7 +216,7 @@
   (function tick() {
     const h = G.state ? G.state.hour : 12, dark = G.render.darkness ? Math.min(1, G.render.darkness(h) / 0.68) : 0;
     U.night.value = Math.max(0, Math.min(1, (dark - 0.25) / 0.6)); U.wet.value = G.render.wetness ? G.render.wetness() : 0;
-    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * 0.55; for (const p of pools) { if (!p.parent || !p.parent.parent) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
+    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * 0.55; for (const p of pools) { if (p.userData.tile.dead) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
     requestAnimationFrame(tick);
   })();
 })();

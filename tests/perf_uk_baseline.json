@@ -1,108 +1,51 @@
 {
  "foot_night_rain": {
-  "fps": 58.2,
+  "fps": 60,
   "p50": 16.6,
-  "p99": 42.1,
-  "worst": 131.6,
-  "over50": 3,
-  "calls": 208,
-  "maxCalls": 282,
-  "tris": 1552747,
-  "maxTris": 1888675,
-  "heapMB": 214,
-  "textures": 176,
-  "geometries": 209,
-  "long": [
-   {
-    "ms": 110,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 132,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 60,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   }
-  ]
+  "p99": 20.4,
+  "worst": 24.5,
+  "over50": 0,
+  "calls": 147,
+  "maxCalls": 197,
+  "tris": 730847,
+  "maxTris": 971985,
+  "heapMB": 272,
+  "textures": 344,
+  "geometries": 317,
+  "long": []
  },
  "drive_night_rain": {
-  "fps": 59.5,
-  "p50": 16.8,
-  "p99": 20.4,
-  "worst": 70.6,
-  "over50": 1,
-  "calls": 206,
-  "maxCalls": 355,
-  "tris": 1703726,
-  "maxTris": 2276502,
-  "heapMB": 223,
-  "textures": 192,
-  "geometries": 292,
-  "long": [
-   {
-    "ms": 71,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   }
-  ],
-  "inCar": true
+  "fps": 58.2,
+  "p50": 17.2,
+  "p99": 24,
+  "worst": 38.4,
+  "over50": 0,
+  "calls": 294,
+  "maxCalls": 505,
+  "tris": 875268,
+  "maxTris": 1301488,
+  "heapMB": 288,
+  "textures": 360,
+  "geometries": 387,
+  "long": [],
+  "inCar": false
  },
  "stream_3km": {
-  "fps": 57.3,
-  "p50": 16.8,
-  "p99": 32.2,
-  "worst": 168.9,
-  "over50": 9,
-  "calls": 139,
-  "maxCalls": 342,
-  "tris": 1296925,
-  "maxTris": 1882626,
-  "heapMB": 382,
-  "textures": 199,
-  "geometries": 374,
+  "fps": 59.4,
+  "p50": 16.6,
+  "p99": 30,
+  "worst": 73.6,
+  "over50": 1,
+  "calls": 97,
+  "maxCalls": 271,
+  "tris": 478159,
+  "maxTris": 1157144,
+  "heapMB": 405,
+  "textures": 366,
+  "geometries": 479,
   "long": [
    {
-    "ms": 117,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 169,
-    "realismMs": 72,
-    "tilesBuilt": 1
-   },
-   {
-    "ms": 72,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 88,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 61,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 122,
-    "realismMs": 0,
-    "tilesBuilt": 0
-   },
-   {
-    "ms": 98,
-    "realismMs": 79,
-    "tilesBuilt": 1
-   },
-   {
-    "ms": 68,
+    "ms": 74,
     "realismMs": 0,
     "tilesBuilt": 0
    }

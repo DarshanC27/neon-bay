@@ -48,6 +48,7 @@
       geo.setAttribute("aPhase", aPhase); geo.setAttribute("aGait", aGait);
       mesh = new THREE.InstancedMesh(geo, mat, MAXI); mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; mesh.frustumCulled = false;
       scene.add(mesh); D.ready = true; D.length = L;
+      if (G.render && G.render.warm) G.render.warm(mesh); // compile its shader now, not when the first dog walks into view (a 250 ms stall)
     }, undefined, () => { failed = true; });
   }
   const hash = (s) => { let h = 7; s = String(s); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };

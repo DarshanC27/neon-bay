@@ -125,11 +125,46 @@ self.onmessage = async (ev) => {
     out.id = id;
     if (ev.data.street) { // the main game's street furniture is placed here too, off the main thread (js/uktilework.js)
       if (typeof UKTileWork === "undefined") importScripts("../uktilework.js");
-      const st = UKTileWork.street(out, ev.data.mob); out.transfer.push(...st.transfer); delete st.transfer; out.street = st;
+      const st = UKTileWork.street(out, ev.data.mob, ev.data.chunks || 1); out.transfer.push(...st.transfer); delete st.transfer; out.street = st;
+    }
+    if (ev.data.chunks > 1 && out.buildings.idx.length) { // the main game draws a tile's buildings in pieces
+      const b = out.buildings, old = new Set([b.pos.buffer, b.nor.buffer, b.uv.buffer, b.col.buffer, b.idx.buffer]);
+      b.chunks = chunkMesh(b, T, ev.data.chunks); b.pos = b.nor = b.uv = b.col = b.idx = null;
+      out.transfer = out.transfer.filter((x) => !old.has(x));
+      for (const c of b.chunks) out.transfer.push(c.pos.buffer, c.nor.buffer, c.uv.buffer, c.col.buffer, c.idx.buffer);
     }
     self.postMessage(out, out.transfer);
   } catch (e) { self.postMessage({ id, error: String(e && e.message || e) }); }
 };
+
+// ---------- chunks: the main game splits a tile's buildings into K x K pieces (about 375 m) ----------
+// One mesh per tile (1.5 km) was drawn, and drawn into the shadow map, whenever any corner of it was in view: most of
+// it far out in the fog or behind the camera. Pieces let the renderer skip what is out of view or past the haze.
+// Each triangle goes to the piece holding its centre; each piece carries its bounding sphere so the main thread
+// does no vertex work.
+function chunkMesh(m, T, K) { // m: { pos, nor, uv?, col, idx } (indexed) -> [{ pos, nor, uv?, col, idx, sphere: [x, y, z, r] }]
+  const P = m.pos, I = m.idx, nT = I.length / 3, cs = T / K, cellOf = new Uint16Array(nT), count = new Uint32Array(K * K);
+  for (let t = 0; t < nT; t++) {
+    const a = I[t * 3] * 3, b = I[t * 3 + 1] * 3, c = I[t * 3 + 2] * 3;
+    const cx = Math.min(K - 1, Math.max(0, Math.floor((P[a] + P[b] + P[c]) / 3 / cs))), cz = Math.min(K - 1, Math.max(0, Math.floor((P[a + 2] + P[b + 2] + P[c + 2]) / 3 / cs)));
+    cellOf[t] = cz * K + cx; count[cz * K + cx]++;
+  }
+  const out = [], remap = new Int32Array(P.length / 3);
+  for (let k = 0; k < K * K; k++) {
+    if (!count[k]) continue;
+    remap.fill(-1); const idx = new Uint32Array(count[k] * 3); let nv = 0, ni = 0;
+    for (let t = 0; t < nT; t++) if (cellOf[t] === k) for (let j = 0; j < 3; j++) { const v = I[t * 3 + j]; if (remap[v] < 0) remap[v] = nv++; idx[ni++] = remap[v]; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), uv = m.uv ? new Float32Array(nv * 2) : null;
+    let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    for (let v = 0; v < remap.length; v++) { const o = remap[v]; if (o < 0) continue;
+      for (let j = 0; j < 3; j++) { pos[o * 3 + j] = P[v * 3 + j]; nor[o * 3 + j] = m.nor[v * 3 + j]; col[o * 3 + j] = m.col[v * 3 + j]; }
+      if (uv) { uv[o * 2] = m.uv[v * 2]; uv[o * 2 + 1] = m.uv[v * 2 + 1]; }
+      const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    const sx = (x0 + x1) / 2, sy = (y0 + y1) / 2, sz = (z0 + z1) / 2;
+    out.push({ pos, nor, uv, col, idx, sphere: [sx, sy, sz, Math.hypot(x1 - sx, y1 - sy, z1 - sz)] });
+  }
+  return out;
+}
 
 function build(layers, dem, T, S, detail) {
   const transfer = [];

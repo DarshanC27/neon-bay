@@ -82,12 +82,26 @@ var UKTileWork = (function () {
   }
   return {
     // everything js/ukrealism.js needs for one tile: kerb triangles, lamp and prop spots [x, z, angle, ...]
-    street(r, mobile) {
+    // kerbs and lamps come in K x K pieces (by position) so the renderer can skip pieces out of view or in the haze
+    street(r, mobile, K = 1) {
       mob = !!mobile;
-      const hit = wallGrid(r), nearJ = junctions(r), kerbs = kerbsFor(r, nearJ), pp = propsFor(r, hit);
-      const L0 = lampsFor(r), L = []; for (let i = 0; i < L0.length; i += 3) if (!hit(L0[i], L0[i + 1], 0.8)) L.push(L0[i], L0[i + 1], L0[i + 2]); // no lamps inside buildings
-      const out = { kerbs, lamps: new Float32Array(L), shelter: new Float32Array(pp.shelter), phone: new Float32Array(pp.phone), post: new Float32Array(pp.post) };
-      out.transfer = [kerbs.pos.buffer, kerbs.nor.buffer, out.lamps.buffer, out.shelter.buffer, out.phone.buffer, out.post.buffer];
+      const hit = wallGrid(r), nearJ = junctions(r), kerbs = kerbsFor(r, nearJ), pp = propsFor(r, hit), cs = r.T / K;
+      const cell = (x, z) => Math.min(K - 1, Math.max(0, Math.floor(z / cs))) * K + Math.min(K - 1, Math.max(0, Math.floor(x / cs)));
+      const L0 = lampsFor(r), LC = []; for (let k = 0; k < K * K; k++) LC.push([]);
+      for (let i = 0; i < L0.length; i += 3) if (!hit(L0[i], L0[i + 1], 0.8)) LC[cell(L0[i], L0[i + 1])].push(L0[i], L0[i + 1], L0[i + 2]); // no lamps inside buildings
+      const KP = [], KN = []; for (let k = 0; k < K * K; k++) { KP.push([]); KN.push([]); }
+      for (let t = 0; t < kerbs.pos.length; t += 9) { // one triangle: 3 vertices
+        const k = cell((kerbs.pos[t] + kerbs.pos[t + 3] + kerbs.pos[t + 6]) / 3, (kerbs.pos[t + 2] + kerbs.pos[t + 5] + kerbs.pos[t + 8]) / 3);
+        for (let j = 0; j < 9; j++) { KP[k].push(kerbs.pos[t + j]); KN[k].push(kerbs.nor[t + j]); }
+      }
+      const out = { pieces: [], shelter: new Float32Array(pp.shelter), phone: new Float32Array(pp.phone), post: new Float32Array(pp.post) };
+      out.transfer = [out.shelter.buffer, out.phone.buffer, out.post.buffer];
+      for (let k = 0; k < K * K; k++) {
+        if (!KP[k].length && !LC[k].length) continue;
+        const x = (k % K + 0.5) * cs, z = (Math.floor(k / K) + 0.5) * cs;
+        const pc = { sphere: [x, 3, z, cs * 0.75], kerbPos: new Float32Array(KP[k]), kerbNor: new Float32Array(KN[k]), lamps: new Float32Array(LC[k]) };
+        out.pieces.push(pc); out.transfer.push(pc.kerbPos.buffer, pc.kerbNor.buffer, pc.lamps.buffer);
+      }
       return out;
     },
   };

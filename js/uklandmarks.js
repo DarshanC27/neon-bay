@@ -234,23 +234,31 @@
     const c = Math.cos(s.rot), n = Math.sin(s.rot), lx = dx * c - dz * n, lz = dx * n + dz * c; // into the model's frame
     return s.hide.some(([x0, z0, x1, z1]) => lx > x0 && lx < x1 && lz > z0 && lz < z1);
   }
+  // the tile's building meshes (it has several pieces) that could hold a point within R of (x, z)
+  function bldNear(t, x, z, R) {
+    return t.group.children.filter((c) => { if (!c.isMesh || !G.ukWorld.mats || c.material !== G.ukWorld.mats.bld) return false;
+      const bs = c.geometry.boundingSphere; return !bs || Math.hypot(bs.center.x - x, bs.center.z - z) < bs.radius + R; });
+  }
   function snapTo(t, x, z, R, minH) { // centre of the map's own tall shape near (x, z): the OSM tower outline is exact, our lat/lon may be metres off
-    const m = t.group.children.find((c) => c.isMesh && G.ukWorld.mats && c.material === G.ukWorld.mats.bld); if (!m) return null;
-    const p = m.geometry.attributes.position; let top = 0;
-    for (let i = 0; i < p.count; i++) { const dx = p.getX(i) - x, dz = p.getZ(i) - z; if (dx * dx + dz * dz < R * R && p.getY(i) > top) top = p.getY(i); }
+    const ms = bldNear(t, x, z, R); if (!ms.length) return null;
+    let top = 0;
+    for (const m of ms) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const dx = p.getX(i) - x, dz = p.getZ(i) - z; if (dx * dx + dz * dz < R * R && p.getY(i) > top) top = p.getY(i); } }
     if (top < minH) return null;
     let sx = 0, sz = 0, n = 0;
-    for (let i = 0; i < p.count; i++) { const dx = p.getX(i) - x, dz = p.getZ(i) - z; if (dx * dx + dz * dz < R * R && p.getY(i) > top * 0.92) { sx += p.getX(i); sz += p.getZ(i); n++; } }
+    for (const m of ms) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i++) { const dx = p.getX(i) - x, dz = p.getZ(i) - z; if (dx * dx + dz * dz < R * R && p.getY(i) > top * 0.92) { sx += p.getX(i); sz += p.getZ(i); n++; } } }
     return n ? { x: sx / n, z: sz / n } : null;
   }
   function hideBlock(t, s, x, z) { // collapse the map's building triangles whose centre lies inside the footprint
-    const m = t.group.children.find((c) => c.isMesh && G.ukWorld.mats && c.material === G.ukWorld.mats.bld); if (!m) return 0;
-    const ix = m.geometry.index, p = m.geometry.attributes.position, A = ix.array; let n = 0;
-    for (let i = 0; i < A.length; i += 3) {
-      const cx = (p.getX(A[i]) + p.getX(A[i + 1]) + p.getX(A[i + 2])) / 3, cz = (p.getZ(A[i]) + p.getZ(A[i + 1]) + p.getZ(A[i + 2])) / 3;
-      if (inside(s, cx - x, cz - z)) { A[i + 1] = A[i + 2] = A[i]; n++; }
+    let n = 0;
+    for (const m of bldNear(t, x, z, reach(s))) {
+      const ix = m.geometry.index, p = m.geometry.attributes.position, A = ix.array; let k = 0;
+      for (let i = 0; i < A.length; i += 3) {
+        const cx = (p.getX(A[i]) + p.getX(A[i + 1]) + p.getX(A[i + 2])) / 3, cz = (p.getZ(A[i]) + p.getZ(A[i + 1]) + p.getZ(A[i + 2])) / 3;
+        if (inside(s, cx - x, cz - z)) { A[i + 1] = A[i + 2] = A[i]; k++; }
+      }
+      if (k) { ix.needsUpdate = true; n += k; }
     }
-    if (n) ix.needsUpdate = true; return n;
+    return n;
   }
 
   const LM = (G.ukLandmarks = {

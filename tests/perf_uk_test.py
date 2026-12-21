@@ -44,7 +44,9 @@ def settle(pg, secs=60):
 
 res, errs = {}, []
 with sync_playwright() as p:
-    b = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=default", "--ignore-gpu-blocklist", "--enable-precise-memory-info"])
+    # PERF_UK_UNCAPPED=1: no vsync, so fps shows the headroom above 60 (compare builds in the same run, back to back)
+    uncapped = ["--disable-gpu-vsync", "--disable-frame-rate-limit"] if os.environ.get("PERF_UK_UNCAPPED") else []
+    b = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=default", "--ignore-gpu-blocklist", "--enable-precise-memory-info"] + uncapped)
     pg = b.new_context(viewport={"width": 1920, "height": 1080}, service_workers="block").new_page()
     pg.on("pageerror", lambda e: errs.append(str(e)[:200]))
     t0 = time.time(); pg.goto(URL); pg.wait_for_selector("text=NEW GAME", timeout=60000); res["title_s"] = round(time.time() - t0, 1)

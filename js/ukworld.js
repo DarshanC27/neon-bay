@@ -21,6 +21,7 @@
   const START = { lat: 51.5080, lon: -0.1281, name: "Trafalgar Square, London" };
 
   let scene = null, renderer = null, ou = 0, ov = 0, scale = C, OX = 0, OY = 0; // origin: mercator (ou, ov) sits at game point (OX, OY)
+  let UKW_cull = null; // set below
   const tiles = new Map(); let gen = 0, anchors = 0, placed = false, lastX = 0, lastY = 0, inGame = false;
   const workers = [], pending = new Map(); let jobId = 0, rr = 0;
   const segs = new Map(); // collision hash: cell -> wall segments (game units)
@@ -47,13 +48,14 @@
   const tileX = (tx) => OX + (tx / 2 ** Z - ou) * scale * S, tileY = (ty) => OY + (ty / 2 ** Z - ov) * scale * S;
   const tileOf = (x, y) => [Math.floor((ou + (x - OX) / (scale * S)) * 2 ** Z), Math.floor((ov + (y - OY) / (scale * S)) * 2 ** Z)];
 
+  const PIECES = 4; // a tile's buildings, kerbs and lamps are drawn in PIECES x PIECES parts (~375 m), see cullParts()
   const buildQ = [], showQ = [], dressQ = []; // tiles from the workers wait here; one is built (or dressed) per frame
   function want(tx, ty, ring) {
     const key = tx + "/" + ty; if (tiles.has(key)) return;
     const t = { key, tx, ty, ready: false, group: null, myGen: gen, segs: [] };
     tiles.set(key, t);
     const mob = G.settings && G.settings.mobile, texSize = ring === 0 ? (mob ? 1024 : 2048) : mob ? 512 : 1024;
-    run({ z: Z, x: tx, y: ty, k: scale / C, texSize, detail: ring <= 1, flat: true, street: !!G.ukRealism, mob: !!mob }).then((r) => {
+    run({ z: Z, x: tx, y: ty, k: scale / C, texSize, detail: ring <= 1, flat: true, street: !!G.ukRealism, mob: !!mob, chunks: PIECES }).then((r) => {
       if (t.myGen !== gen || tiles.get(key) !== t) { if (r.texture && r.texture.close) r.texture.close(); return; }
       if (r.error) { t.failed = true; t.error = r.error; return; }
       buildQ.push([t, r]); // built in update(), one tile per frame: two tiles landing together no longer stall one frame
@@ -67,12 +69,16 @@
     gg.setIndex(new THREE.BufferAttribute(r.ground.idx, 1)); gg.computeVertexNormals();
     const tex = new THREE.Texture(r.texture); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.flipY = false; tex.needsUpdate = true;
     const ground = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ map: tex })); ground.receiveShadow = true; group.add(ground);
-    if (r.buildings.idx.length) {
-      const bg = new THREE.BufferGeometry(), b = r.buildings;
+    // buildings come in pieces (js/earth/osm_worker.js chunkMesh): each is shown when revealed and in reach (cullParts)
+    for (const b of r.buildings.chunks || (r.buildings.idx && r.buildings.idx.length ? [r.buildings] : [])) {
+      const bg = new THREE.BufferGeometry();
       bg.setAttribute("position", new THREE.BufferAttribute(b.pos, 3)); bg.setAttribute("normal", new THREE.BufferAttribute(b.nor, 3));
       bg.setAttribute("uv", new THREE.BufferAttribute(b.uv, 2)); bg.setAttribute("color", new THREE.BufferAttribute(b.col, 3));
-      bg.setIndex(new THREE.BufferAttribute(b.idx, 1)); bg.computeBoundingSphere();
-      const m = new THREE.Mesh(bg, mats.bld); m.castShadow = m.receiveShadow = true; group.add(m);
+      bg.setIndex(new THREE.BufferAttribute(b.idx, 1));
+      if (b.sphere) bg.boundingSphere = new THREE.Sphere(new THREE.Vector3(b.sphere[0], b.sphere[1], b.sphere[2]), b.sphere[3]); else bg.computeBoundingSphere();
+      const m = new THREE.Mesh(bg, mats.bld); m.castShadow = m.receiveShadow = true; m.name = "ukBuildings";
+      if (b.sphere) { m.userData.cull = b.sphere; m.userData.hold = true; m.visible = false; }
+      group.add(m);
     }
     if (r.decks.idx.length) {
       const dg = new THREE.BufferGeometry(), d = r.decks;
@@ -96,6 +102,24 @@
     group.visible = false; scene.add(group); try { renderer.initTexture(tex); } catch (e) { /* uploads on first draw instead */ } // the ground texture goes up to the GPU this frame; the meshes when shown (next frame)
     showQ.push(t); if (G.ukRealism) dressQ.push([t, r]); // realism pass adds to the tile's group (js/ukrealism.js), on a later frame
   }
+  // Pieces of tiles (buildings, kerbs, lamps) are drawn only when they could be seen: a piece wholly past the haze
+  // (scene.fog.far, where everything is the fog colour) is skipped, and the renderer's own view test does the rest.
+  // New pieces arrive held and are let in a few per frame, so a new tile's meshes go up to the GPU in small steps.
+  const _cv = new THREE.Vector3();
+  function cullParts() {
+    const cam = G.render.camera.position, fog = scene.fog ? scene.fog.far : 1e9; let reveal = 4;
+    for (const t of tiles.values()) {
+      if (!t.group || !t.group.visible) continue;
+      const gx = t.group.position.x, gz = t.group.position.z;
+      for (const o of t.group.children) {
+        const c = o.userData.cull; if (!c) continue;
+        if (o.userData.hold) { if (reveal <= 0) continue; reveal--; o.userData.hold = false; }
+        _cv.set(gx + c[0] * S, c[1] * S, gz + c[2] * S);
+        o.visible = _cv.distanceTo(cam) - c[3] * S < fog;
+      }
+    }
+  }
+  UKW_cull = cullParts;
   // (re)compute a tile's segments in game units and add them to the collision hash
   let segId = 0;
   function placeSegs(t) {
@@ -539,6 +563,7 @@
       for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { if (t.ready) unplaceSegs(t); dispose(t); tiles.delete(t.key); }
       // at most once a second, and once every tile that has arrived is in (pavements by a neighbour's walls are checked against them)
       if (rgDirty && !rgJob && !buildQ.length && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; }
+      if (UKW_cull) UKW_cull();
       if (showQ.length) { const t = showQ.shift(); if (!t.dead) t.group.visible = true; }
       else if (buildQ.length) { const [t, r] = buildQ.shift(); if (t.myGen === gen && tiles.get(t.key) === t) build(t, r); else if (r.texture && r.texture.close) r.texture.close(); }
       else if (dressQ.length) { const [t, r] = dressQ.shift(); if (!t.dead) G.ukRealism.tile(t, r); }
