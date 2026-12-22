@@ -33,6 +33,8 @@ with sync_playwright() as p:
     pg.keyboard.down("KeyW"); time.sleep(2); pg.keyboard.up("KeyW")
     check("player moves", pg.evaluate(f"Math.hypot(G.player.x, G.player.y - ({y0})) > 20"))
     # ---- stage 2: road graph + traffic on real roads ----
+    try: pg.wait_for_function("G.ukWorld.roads().nodes > 300", timeout=30000)  # built in the background, a slice per frame
+    except Exception: pass
     rg = pg.evaluate("G.ukWorld.roads()")
     check("road graph built from real roads", rg["nodes"] > 300 and rg["signals"] > 0 and rg["oneWayEdges"] > 0, rg)
     rt = pg.evaluate("(() => { const W = G.world, a = W.nearestNode(G.player.x, G.player.y); for (const n of W.nodes) if (Math.hypot(n.x - a.x, n.y - a.y) > 1500) { const p = W.nodePath(a.id, n.id); if (p.length > 3) return p.length; } return 0; })()")

@@ -125,13 +125,13 @@ self.onmessage = async (ev) => {
     out.id = id;
     if (ev.data.street) { // the main game's street furniture is placed here too, off the main thread (js/uktilework.js)
       if (typeof UKTileWork === "undefined") importScripts("../uktilework.js");
-      const st = UKTileWork.street(out, ev.data.mob, ev.data.chunks || 1); out.transfer.push(...st.transfer); delete st.transfer; out.street = st;
+      const st = UKTileWork.street(out, ev.data.mob, ev.data.chunks || 1, { z: ev.data.z, x: ev.data.x, y: ev.data.y }); out.transfer.push(...st.transfer); delete st.transfer; out.street = st;
     }
     if (ev.data.chunks > 1 && out.buildings.idx.length) { // the main game draws a tile's buildings in pieces
-      const b = out.buildings, old = new Set([b.pos.buffer, b.nor.buffer, b.uv.buffer, b.col.buffer, b.idx.buffer]);
-      b.chunks = chunkMesh(b, T, ev.data.chunks); b.pos = b.nor = b.uv = b.col = b.idx = null;
+      const b = out.buildings, old = new Set([b.pos.buffer, b.nor.buffer, b.uv.buffer, b.col.buffer, b.idx.buffer]); b.ukS = b.ukS || null;
+      b.chunks = chunkMesh(b, T, ev.data.chunks); b.pos = b.nor = b.uv = b.col = b.idx = b.ukS = null;
       out.transfer = out.transfer.filter((x) => !old.has(x));
-      for (const c of b.chunks) out.transfer.push(c.pos.buffer, c.nor.buffer, c.uv.buffer, c.col.buffer, c.idx.buffer);
+      for (const c of b.chunks) { out.transfer.push(c.pos.buffer, c.nor.buffer, c.uv.buffer, c.col.buffer, c.idx.buffer); if (c.ukS) out.transfer.push(c.ukS.buffer); }
     }
     self.postMessage(out, out.transfer);
   } catch (e) { self.postMessage({ id, error: String(e && e.message || e) }); }
@@ -154,14 +154,15 @@ function chunkMesh(m, T, K) { // m: { pos, nor, uv?, col, idx } (indexed) -> [{ 
     if (!count[k]) continue;
     remap.fill(-1); const idx = new Uint32Array(count[k] * 3); let nv = 0, ni = 0;
     for (let t = 0; t < nT; t++) if (cellOf[t] === k) for (let j = 0; j < 3; j++) { const v = I[t * 3 + j]; if (remap[v] < 0) remap[v] = nv++; idx[ni++] = remap[v]; }
-    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), uv = m.uv ? new Float32Array(nv * 2) : null;
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), uv = m.uv ? new Float32Array(nv * 2) : null, ukS = m.ukS ? new Float32Array(nv) : null;
     let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
     for (let v = 0; v < remap.length; v++) { const o = remap[v]; if (o < 0) continue;
       for (let j = 0; j < 3; j++) { pos[o * 3 + j] = P[v * 3 + j]; nor[o * 3 + j] = m.nor[v * 3 + j]; col[o * 3 + j] = m.col[v * 3 + j]; }
       if (uv) { uv[o * 2] = m.uv[v * 2]; uv[o * 2 + 1] = m.uv[v * 2 + 1]; }
+      if (ukS) ukS[o] = m.ukS[v];
       const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
     const sx = (x0 + x1) / 2, sy = (y0 + y1) / 2, sz = (z0 + z1) / 2;
-    out.push({ pos, nor, uv, col, idx, sphere: [sx, sy, sz, Math.hypot(x1 - sx, y1 - sy, z1 - sz)] });
+    out.push({ pos, nor, uv, col, idx, ukS, sphere: [sx, sy, sz, Math.hypot(x1 - sx, y1 - sy, z1 - sz)] });
   }
   return out;
 }

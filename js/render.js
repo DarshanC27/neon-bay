@@ -535,6 +535,9 @@
     sunSprite.scale.set(1500, 1500, 1); sky.add(sunSprite);
     moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: radialTex, color: 0xc8d8ff, blending: THREE.AdditiveBlending, fog: false, depthWrite: false, transparent: true }));
     moonSprite.scale.set(600, 600, 1); sky.add(moonSprite);
+    // add light but leave the sky's alpha alone: the composite pass reads alpha 0 as "sky" (already display colours),
+    // and an additive sprite raising it made the low winter sun's centre go through the scene path and turn dark
+    for (const sp of [sunSprite, moonSprite]) Object.assign(sp.material, { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   }
 
   // ---------- city ----------
@@ -1341,11 +1344,6 @@
     g.lineWidth = 5; g.strokeStyle = "#b9bec6"; g.beginPath(); g.arc(64, 64, 60, 0, TAU); g.stroke(); g.fillStyle = "#9aa0a8"; g.beginPath(); g.arc(64, 64, 7, 0, TAU); g.fill();
   });
   const plateTex = canvasTex(128, 32, (g) => { g.fillStyle = "#f4f4f0"; g.fillRect(0, 0, 128, 32); g.strokeStyle = "#1d3557"; g.lineWidth = 3; g.strokeRect(2, 2, 124, 28); g.fillStyle = "#1d3557"; g.font = "bold 20px Bahnschrift, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("BAY·7K2", 64, 17); });
-  R.ukPlates = () => { // the real UK map: a British-style plate (yellow, blue side band, two letters, two digits, three letters)
-    const g = plateTex.image.getContext("2d"); g.fillStyle = "#f2c230"; g.fillRect(0, 0, 128, 32); g.fillStyle = "#1f4fa3"; g.fillRect(0, 0, 14, 32);
-    g.fillStyle = "#111"; g.font = "bold 19px Bahnschrift, Arial Narrow, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("LK71 RVX", 71, 17);
-    plateTex.needsUpdate = true;
-  };
   // wheel: a lathe-turned tyre (rounded sidewalls and tread shoulders) around a dished alloy face; the rim texture is
   // projected flat onto both faces, and the tread lands on its dark outer ring
   const wheelGeo = (() => {
@@ -1355,6 +1353,7 @@
     for (let i = 0; i < p.count; i++) uv.setXY(i, 0.5 + p.getX(i) / 7.6, 0.5 + p.getZ(i) / 7.6);
     g.rotateX(Math.PI / 2); return g;
   })();
+  const ukPlateF = [], ukPlateR = []; let ukPlateN = 0;
   let rimMat, spokeMat, plateMat, carGlassClear, interiorMat, headlinerMat;
   const BODY_CH = (t) => (BODY[t] || [7.5, 6])[1];
   // shared "H" pad material: the police roof and the ground helipads
@@ -1416,8 +1415,9 @@
       for (const sd of [-1, 1]) { const zm = sd * (S.W2 * 0.87 + 1.5); add(mirrorGeo, paint, cx + cl / 2 - 1.6, 3 + bh + 1.3, zm).scale.set(1.1, 0.75, 1.1); add(mirrorArmGeo, carTrim, cx + cl / 2 - 1.4, 3 + bh + 0.9, sd * (S.W2 * 0.87 + 0.5)); }
       const gH = Math.max(0.8, (lampY - noseY) * 1.3);
       front.push(add(BX(0.6, gH, Wd * 0.42), HM().mat("#0d0e10", { metalness: 0.5, roughness: 0.4 }), onNose(0, 0.15), noseY + gH * 0.35, 0));
-      const fp = add(plateGeo, plateMat, onNose(0, -0.12), noseY - 0.2, 0); fp.rotation.y = Math.PI / 2; front.push(fp);
-      const rp = add(plateGeo, plateMat, onTail(0, -0.12), S.y0 + bh * 0.46, 0); rp.rotation.y = -Math.PI / 2; rear.push(rp);
+      const pk = ukPlateF.length ? ukPlateN++ % ukPlateF.length : -1;
+      const fp = add(plateGeo, pk >= 0 ? ukPlateF[pk] : plateMat, onNose(0, -0.12), noseY - 0.2, 0); fp.rotation.y = Math.PI / 2; front.push(fp);
+      const rp = add(plateGeo, pk >= 0 ? ukPlateR[pk] : plateMat, onTail(0, -0.12), S.y0 + bh * 0.46, 0); rp.rotation.y = -Math.PI / 2; rear.push(rp);
       // cracked-windscreen overlay, shown once the car has taken a real hit
       const crack = add(cabinMesh.geometry, crackMat, 0, 0, 0); crack.scale.set(1.004, 1.004, 1.004); crack.castShadow = false; crack.visible = false; crack.renderOrder = 2; cabinMesh.userData.crack = crack;
       if (ty === "pickup") { // open load bed behind the cab
@@ -1844,6 +1844,18 @@
     rimMat = withEnv(new THREE.MeshStandardMaterial({ map: rimTex, metalness: 0.6, roughness: 0.36 }), 1.0);
     spokeMat = new THREE.MeshStandardMaterial({ map: spokeTex, metalness: 0.6, roughness: 0.35, transparent: true, alphaTest: 0.3 });
     plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.5 });
+    if (G.UK) { // British plates: white at the front, yellow at the back, the UK band on the left, made-up London registrations
+      const L = "ABCDEFGHJKLMNOPRSTUVWXY", pick = (i) => L[Math.floor(Math.random() * L.length)], ages = ["19", "69", "20", "70", "21", "71", "22", "72", "23", "73", "24", "74"];
+      for (let i = 0; i < 8; i++) {
+        const reg = "L" + "ABCDEFGHJKLMNOPRSTUVWXY"[Math.floor(Math.random() * 23)] + ages[i % ages.length] + " " + pick() + pick() + pick();
+        for (const rear of [false, true]) {
+          const t = canvasTex(256, 56, (g) => { g.fillStyle = rear ? "#f7cf1d" : "#f6f6f2"; g.fillRect(0, 0, 256, 56); g.fillStyle = "#1f4aa0"; g.fillRect(0, 0, 30, 56);
+            g.fillStyle = "#fff"; g.font = "bold 13px Arial, sans-serif"; g.textAlign = "center"; g.fillText("UK", 15, 46);
+            g.fillStyle = "#111"; g.font = "bold 40px 'Arial Narrow', Bahnschrift, Arial, sans-serif"; g.textBaseline = "middle"; g.fillText(reg, 144, 30); g.strokeStyle = "rgba(0,0,0,0.35)"; g.lineWidth = 2; g.strokeRect(1, 1, 254, 54); });
+          (rear ? ukPlateR : ukPlateF).push(new THREE.MeshStandardMaterial({ map: t, roughness: 0.4 }));
+        }
+      }
+    }
     carChrome = withEnv(new THREE.MeshStandardMaterial({ color: 0xd8dce4, metalness: 1, roughness: 0.18 }), 1.2);
     carTrim = HM().mat("#111215", { roughness: 0.7, metalness: 0.1 }); // black plastic: sills, wheel wells, mirror arms
     blobMat = new THREE.MeshBasicMaterial({ map: radialTex, color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false });
@@ -2125,7 +2137,23 @@
   }
 
   // ---------- time of day ----------
+  // The real UK map puts the sun where it really is over London at this hour on today's real date (UK clock time,
+  // BST in summer), so December days are short with low winter light and June evenings stay bright until ten.
+  const ukSunV = { x: 0, y: 1, z: 0, el: 90 };
+  R.ukSun = function (h, date) {
+    const d = date || new Date(), y0 = Date.UTC(d.getUTCFullYear(), 0, 0), N = Math.floor((d.getTime() - y0) / 864e5), rad = Math.PI / 180;
+    const yr = d.getUTCFullYear(), lastSun = (m) => { const e = new Date(Date.UTC(yr, m + 1, 0)); return Date.UTC(yr, m, e.getUTCDate() - e.getUTCDay(), 1); };
+    const bst = d.getTime() >= lastSun(2) && d.getTime() < lastSun(9); // last Sunday of March to last Sunday of October
+    const decl = 23.44 * rad * Math.sin((2 * Math.PI * (284 + N)) / 365), B = (2 * Math.PI * (N - 81)) / 364;
+    const eot = 9.87 * Math.sin(2 * B) - 7.53 * Math.cos(B) - 1.5 * Math.sin(B), lat = 51.507 * rad, lon = -0.1276; // equation of time, minutes
+    const ha = (((h - (bst ? 1 : 0)) * 60 + 4 * lon + eot) / 4 - 180) * rad; // hour angle
+    const sinEl = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(ha), el = Math.asin(Math.max(-1, Math.min(1, sinEl)));
+    const az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(lat) - Math.tan(decl) * Math.cos(lat)) + Math.PI; // from north, clockwise
+    ukSunV.x = Math.sin(az) * Math.cos(el); ukSunV.y = Math.sin(el); ukSunV.z = -Math.cos(az) * Math.cos(el); ukSunV.el = el / rad; // +x east, -z north
+    return ukSunV;
+  };
   R.darkness = function (h) {
+    if (G.UK) { const e = R.ukSun(h).el; return Math.max(0, Math.min(1, (5 - e) / 15)) * 0.68; } // full day above 5 degrees, full night below -10
     if (h >= 7.5 && h <= 17.5) return 0;
     if (h > 17.5 && h < 20.5) return ((h - 17.5) / 3) * 0.68;
     if (h >= 20.5 || h <= 4.5) return 0.68;
@@ -2160,19 +2188,22 @@
   }
   R.shadowBox = () => shadowHalf;
   function lighting(h, time) {
-    const n01 = R.darkness(h) / 0.68, rain = G.weather.rain;
-    const dusk = h > 16.5 && h < 20.5 ? Math.sin(((h - 16.5) / 4) * Math.PI) : h > 4.5 && h < 8 ? Math.sin(((h - 4.5) / 3.5) * Math.PI) : 0;
+    const n01 = R.darkness(h) / 0.68, rain = G.weather.rain, us = G.UK ? R.ukSun(h) : null;
+    const gloom = Math.max(rain, (G.weather.overcast || 0) * 0.55); // a grey overcast sky dims and greys the light without rain
+    const dusk = us ? clamp(1 - Math.abs(us.el - 1.5) / 9, 0, 1) : h > 16.5 && h < 20.5 ? Math.sin(((h - 16.5) / 4) * Math.PI) : h > 4.5 && h < 8 ? Math.sin(((h - 4.5) / 3.5) * Math.PI) : 0;
     const top = L_.top.copy(SKY.day[0]).lerp(SKY.night[0], n01).lerp(SKY.dusk[0], dusk * 0.6), hor = L_.hor.copy(SKY.day[1]).lerp(SKY.night[1], n01).lerp(SKY.dusk[1], dusk * 0.75);
-    const grey = L_.grey.copy(K_.greyD).lerp(K_.greyN, n01); top.lerp(grey, rain * 0.7); hor.lerp(grey, rain * 0.6);
+    const grey = L_.grey.copy(K_.greyD).lerp(K_.greyN, n01); top.lerp(grey, gloom * 0.7); hor.lerp(grey, gloom * 0.6);
     const su = skyMat.uniforms;
     su.top.value.copy(top); su.hor.value.copy(hor); su.bot.value.copy(hor).multiplyScalar(0.5);
     const view = QL[qLevel].view; // the lowest quality steps pull the haze in a little: fewer far blocks to draw
     scene.fog.color.copy(hor); scene.fog.near = lerp(700, 300, rain) * view; scene.fog.far = lerp(4200, 2000, rain) * (1 - n01 * 0.25) * view;
-    const az = (h / 24) * TAU - Math.PI / 2, el = Math.sin(((h - 6) / 12) * Math.PI);
-    const dayK = clamp(el * 1.6, 0, 1), sunUp = el > 0.05;
-    const dir = L_.dir; if (sunUp) dir.set(Math.cos(az) * Math.cos(el * 1.2), Math.max(0.25, el), Math.sin(az) * 0.6).normalize(); else dir.set(-0.4, 0.85, 0.35).normalize();
+    const az = (h / 24) * TAU - Math.PI / 2, el = us ? us.y : Math.sin(((h - 6) / 12) * Math.PI);
+    const dayK = us ? clamp(us.y * 4, 0, 1) : clamp(el * 1.6, 0, 1), sunUp = us ? us.el > 0.5 : el > 0.05;
+    const dir = L_.dir;
+    if (sunUp && us) { const yy = Math.max(0.3, us.y), k = Math.sqrt((1 - yy * yy) / Math.max(1e-4, us.x * us.x + us.z * us.z)); dir.set(us.x * k, yy, us.z * k); } // shadows at most ~3x the height
+    else if (sunUp) dir.set(Math.cos(az) * Math.cos(el * 1.2), Math.max(0.25, el), Math.sin(az) * 0.6).normalize(); else dir.set(-0.4, 0.85, 0.35).normalize();
     if (++shadowTick >= shadowEvery) { shadowTick = 0; placeSun(dir); }
-    sun.intensity = (sunUp ? 0.4 + dayK * 2.5 : 0.4) * (1 - rain * 0.6);
+    sun.intensity = (sunUp ? 0.4 + dayK * 2.5 : 0.4) * (1 - gloom * 0.6);
     sun.color.copy(sunUp ? K_.noon : K_.moon).lerp(K_.dusk, dusk * 0.7);
     // sky light: with image-based lighting on, the environment map supplies most of the ambient and the hemisphere light just fills in
     hemi.intensity = ((0.35 + dayK * 0.65) * (1 - rain * 0.3)) * (ibl ? 0.55 : 1) + G.state.flash * (G.settings.calm ? 0.4 : 3);
@@ -2180,10 +2211,10 @@
     if (G.UK) hemi.color.lerp(K_.ukMoon, n01 * 0.7);
     renderer.toneMappingExposure = 1.05 + n01 * 0.25;
     stars.material.opacity = n01 * (1 - rain);
-    const sd = L_.sdir.set(Math.cos(az), Math.max(0.02, el), Math.sin(az) * 0.6).normalize(), vis = el > -0.05;
+    const sd = us ? L_.sdir.set(us.x, Math.max(0.02, us.y), us.z).normalize() : L_.sdir.set(Math.cos(az), Math.max(0.02, el), Math.sin(az) * 0.6).normalize(), vis = el > -0.05;
     sunSprite.visible = vis; sunSprite.position.copy(sd).multiplyScalar(8500); sunSprite.material.color.copy(K_.sunDisc).lerp(K_.sunLow, dusk);
-    sunSprite.material.opacity = 1 - rain * 0.85;
-    su.sunDir.value.copy(sd); su.sunCol.value.copy(K_.sunGlow).lerp(K_.sunLow, dusk * 0.8); su.sunK.value = vis ? (1 - rain * 0.9) * clamp((el + 0.05) * 6, 0, 1) * (0.55 + dusk * 0.9) : 0;
+    sunSprite.material.opacity = 1 - gloom * 0.85;
+    su.sunDir.value.copy(sd); su.sunCol.value.copy(K_.sunGlow).lerp(K_.sunLow, dusk * 0.8); su.sunK.value = vis ? (1 - gloom * 0.9) * clamp((el + 0.05) * 6, 0, 1) * (0.55 + dusk * 0.9) : 0;
     moonSprite.visible = n01 > 0.3; moonSprite.position.set(-3400, 7400, 3000); moonSprite.material.opacity = n01 * (1 - rain);
     R.sky.position.copy(camera.position);
     if (!vis) sd.set(0, -1, 0);

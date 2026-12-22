@@ -13,7 +13,6 @@
   const pick = new URLSearchParams(location.search).get("world");
   const UK = (G.UK = pick ? pick === "uk" : navigator.onLine !== false && location.protocol !== "file:");
   if (!UK) return;
-  if (G.render.ukPlates) G.render.ukPlates();
   const W = G.world, P = G.player;
   const S = 6, Z = 14, C = 40075016.686, D2R = Math.PI / 180, R2D = 180 / Math.PI, CELL = 150; // CELL: collision grid in game units
   const lonToU = (lon) => (lon + 180) / 360;
@@ -78,6 +77,7 @@
       bg.setAttribute("position", new THREE.BufferAttribute(b.pos, 3)); bg.setAttribute("normal", new THREE.BufferAttribute(b.nor, 3));
       bg.setAttribute("uv", new THREE.BufferAttribute(b.uv, 2)); bg.setAttribute("color", new THREE.BufferAttribute(b.col, 3));
       bg.setIndex(new THREE.BufferAttribute(b.idx, 1));
+      if (b.ukS) bg.setAttribute("ukS", new THREE.BufferAttribute(b.ukS, 1)); // London style per vertex (js/uktilework.js styleBuildings)
       if (b.sphere) bg.boundingSphere = new THREE.Sphere(new THREE.Vector3(b.sphere[0], b.sphere[1], b.sphere[2]), b.sphere[3]); else bg.computeBoundingSphere();
       const m = new THREE.Mesh(bg, mats.bld); m.castShadow = m.receiveShadow = true; m.name = "ukBuildings";
       if (b.sphere) { m.userData.cull = b.sphere; m.userData.hold = true; m.visible = false; }
@@ -108,7 +108,7 @@
   // Pieces of tiles (buildings, kerbs, lamps) are drawn only when they could be seen: a piece wholly past the haze
   // (scene.fog.far, where everything is the fog colour) is skipped, and the renderer's own view test does the rest.
   // New pieces arrive held and are let in a few per frame, so a new tile's meshes go up to the GPU in small steps.
-  const _cv = new THREE.Vector3();
+  const _cv = new THREE.Vector3(), NEAR = 250 * S; // 250 m
   function cullParts() {
     const cam = G.render.camera.position, fog = scene.fog ? scene.fog.far : 1e9; let reveal = 4;
     for (const t of tiles.values()) {
@@ -118,7 +118,9 @@
         const c = o.userData.cull; if (!c) continue;
         if (o.userData.hold) { if (reveal <= 0) continue; reveal--; o.userData.hold = false; }
         _cv.set(gx + c[0] * S, c[1] * S, gz + c[2] * S);
-        o.visible = _cv.distanceTo(cam) - c[3] * S < fog;
+        const d = _cv.distanceTo(cam) - c[3] * S; o.visible = d < fog;
+        // small things (street trees) only in pieces close to the camera: further out they are a few pixels each
+        if (o.visible && o.children.length) for (const k of o.children) if (k.userData.near) k.visible = d < NEAR;
       }
     }
   }
@@ -140,8 +142,9 @@
     m.onBeforeCompile = (sh) => { // the same as three's map step, with the sRGB decode the texture format no longer does
       sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", `#ifdef USE_MAP
         vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-        vec3 ukS = sampledDiffuseColor.rgb;
-        diffuseColor *= vec4( mix( pow( ukS * 0.9478672986 + 0.0521327014, vec3( 2.4 ) ), ukS * 0.0773993808, vec3( lessThanEqual( ukS, vec3( 0.04045 ) ) ) ), sampledDiffuseColor.a );
+        vec3 ukC = sampledDiffuseColor.rgb;
+        sampledDiffuseColor.rgb = mix( pow( ukC * 0.9478672986 + 0.0521327014, vec3( 2.4 ) ), ukC * 0.0773993808, vec3( lessThanEqual( ukC, vec3( 0.04045 ) ) ) );
+        diffuseColor *= sampledDiffuseColor;
       #endif
       // #include <map_fragment>`); // (kept as a marker: js/ukrealism.js adds its grain and wet look after it)
     };
@@ -596,6 +599,7 @@
     },
     hasRoads() { return RN.length > 0; },
     _rebuild() { buildGraph(); }, // tests: time a graph rebuild
+    _tiles: tiles, // tests
     _shift(dx, dy) { shiftAll(dx, dy); }, // tests: a recentre
     _chunks() { const job = graphJob(), out = []; for (;;) { const t = performance.now(), r = job.next(); out.push(Math.round(performance.now() - t)); if (r.done) break; } return out.join(' '); },
     _slice() { const v = rgSlice; rgSlice = 0; return v; }, // tests: longest per-frame slice of graph building since last asked
