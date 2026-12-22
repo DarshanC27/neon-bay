@@ -23,7 +23,9 @@ with sync_playwright() as p:
     # the painted map has road colours, not one flat fill
     check("roads drawn on the minimap", pg.evaluate("""(() => { const c = document.getElementById('minimap').getContext('2d').getImageData(0, 0, 250, 250).data; const s = new Set();
         for (let i = 0; i < c.length; i += 4 * 37) s.add((c[i] >> 4) + ',' + (c[i + 1] >> 4) + ',' + (c[i + 2] >> 4)); return s.size; })()""") > 6)
-    check("grid city's markers hidden", pg.evaluate("!G.ui.onMap(G.missions.shops()[0] || { x: 0, y: 0 })"))
+    # stage 6 moved the shops to real places (flagged uk); anything still at a grid-city spot stays off the map
+    check("grid city's markers hidden", pg.evaluate("!G.ui.onMap({ x: 0, y: 0, icon: '?' })"))
+    check("real-map shops shown", pg.evaluate("G.missions.shops().length > 0 && G.missions.shops().every((k) => G.ui.onMap(k))"))
     # waypoint on a road node ~400-700 m away that the road graph can reach (graph connectivity is tested in ukworld_test)
     pg.evaluate("""(() => { const W = G.world, P = G.player, a = W.nearestNode(P.x, P.y), seen = new Set([a.id]), q = [a.id];
         while (q.length) { const c = q.shift(); for (const n of W.nodes[c].nb) if (!seen.has(n)) { seen.add(n); q.push(n); } }

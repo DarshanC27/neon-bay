@@ -2,13 +2,11 @@
 without errors, and the frame rate holds. Serves the game itself on a free port for the length of the test."""
 import os; FPSK = float(os.environ.get("NB_FPS_SCALE", "1"))  # CI runners have no GPU: they scale the frame-rate floors down
 import time, pathlib, threading, functools, sys
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); import testserver
 ROOT = pathlib.Path(__file__).resolve().parent.parent; OUT = ROOT / "screenshots"; OUT.mkdir(exist_ok=True)
 SHOTS = "--shots" in sys.argv
-class Quiet(SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT))); port = srv.server_address[1]
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT))); port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 errs = []; results = {}
 def check(name, ok, info=""): results[name] = bool(ok); print(("PASS " if ok else "FAIL ") + name, info)

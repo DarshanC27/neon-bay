@@ -3,12 +3,10 @@ real footprints and heights, roads, terrain), spawns the car on a road, drives, 
 street name, lists every UK city and landmark, keeps gameplay keys out of the search box, and holds a frame rate.
 Needs internet (OpenFreeMap + AWS Terrain Tiles). Screenshots go to screenshots/earth_*.png."""
 import sys, time, pathlib, threading, functools
-from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent)); import testserver
 ROOT = pathlib.Path(__file__).resolve().parent.parent; OUT = ROOT / "screenshots"; OUT.mkdir(exist_ok=True)
-class Quiet(SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
-srv = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT))); port = srv.server_address[1]
+srv = testserver.Server(("127.0.0.1", 0), functools.partial(testserver.Quiet, directory=str(ROOT))); port = srv.server_address[1]
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 errs = []; results = {}
 def check(name, ok, info=""): results[name] = bool(ok); print(("PASS " if ok else "FAIL ") + name, info)
