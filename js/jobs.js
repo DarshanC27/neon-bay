@@ -127,7 +127,7 @@
   // ---------------- glue for missions.js ----------------
   J.available = function () {
     const out = [];
-    for (const [id, d] of Object.entries(DEFS)) { const w = d.where(); if (w) out.push({ x: w.x, y: w.y, color: d.color, r: 60, icon: d.icon, label: `E: ${d.city}: ${d.name} (${fmtMoney(d.reward)})`, act: () => startJob(id) }); }
+    for (const [id, d] of Object.entries(DEFS)) { const w = d.where(); if (w) out.push({ x: w.x, y: w.y, color: d.color, r: 60, icon: d.icon, label: `E: ${ukText(d.city)}: ${d.name} (${fmtMoney(d.reward)})`, act: () => startJob(id) }); }
     if (W.places.bank) out.push({ x: W.places.bank.x, y: W.places.bank.y, color: "#ffd60a", r: 46, icon: "💰", label: `E: The Highgate Vault: heist (co-op ${fmtMoney(HEIST_COOP)} each · solo ${fmtMoney(HEIST_SOLO)})`, act: inviteHeist });
     return out;
   };
@@ -142,7 +142,7 @@
     const d = DEFS[id], m = { kind: "job", id, title: d.name, def: d, timer: null };
     m.cleanup = () => d.cleanup && d.cleanup(m);
     M().active = m; d.start(m); G.audio.sfx("job");
-    G.ui.banner(d.name.toUpperCase(), `${d.city} · ${fmtMoney(d.reward)}`, d.color);
+    G.ui.banner(d.name.toUpperCase(), `${ukText(d.city)} · ${fmtMoney(d.reward)}`, d.color);
   }
   J.start = startJob;
   J.markers = function (m) {

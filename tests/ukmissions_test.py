@@ -24,6 +24,18 @@ with sync_playwright() as p:
         if pg.evaluate("G.ukWorld.stats().placed && G.ukWorld.stats().busy === 0 && G.ukWorld.hasRoads() && G.world.raceRoutes.length > 0"): break
     time.sleep(2)
 
+    # the opening: your own car at the kerb, one clear goal, and only the story (plus home and hospital) on the map
+    o = pg.evaluate("""(() => { const P = G.player, mine = G.cars.filter(c => c.mine);
+      return { car: mine.length ? Math.round(Math.hypot(mine[0].x - P.x, mine[0].y - P.y)) : null, obj: document.getElementById('objective').textContent,
+        labels: G.missions.markers().map(k => k.label || ''), shops: G.missions.shops().length, hour: G.state.hour, wp: G.state.waypoint }; })()""")
+    check("a new game starts with your own car within reach", o["car"] is not None and o["car"] < 64, o["car"])
+    check("a new game shows one clear goal", o["obj"].startswith("★") and "Fresh Start" in o["obj"], o["obj"])
+    check("before the first story mission the map offers only the story", len(o["labels"]) == 1 and "Story" in o["labels"][0] and o["shops"] == 2, [o["labels"], o["shops"]])
+    check("the GPS points at the story goal", o["wp"] and o["wp"].get("auto"), o["wp"])
+    check("a new game starts in daylight", 9 <= o["hour"] <= 12, o["hour"])
+    pg.evaluate("G.state.story = 2")  # unlock side work and races for the checks below
+    time.sleep(0.5)
+
     # every one of the 100 missions builds onto real roads and places (no grid-city points, nothing inside a building)
     v = pg.evaluate("""(() => { const W = G.world, C = G.campaign, P = G.player, bad = [], kinds = {};
       const far = (q) => q && typeof q.x === 'number' && Math.hypot(q.x - P.x, q.y - P.y) > 60000;

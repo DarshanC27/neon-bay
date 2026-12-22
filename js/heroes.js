@@ -505,7 +505,7 @@
     if (gangT <= 0) {
       gangT = 4;
       const crews = new Set(G.gang.filter((e) => e.state !== "down").map((e) => e.crew));
-      if (crews.size < 2 && G.state.mode === "play" && !G.missions.active && Math.random() < 0.6) spawnCrew();
+      if (crews.size < 2 && G.state.mode === "play" && !G.missions.active && !(G.UK && G.state.story < 1) && Math.random() < 0.6) spawnCrew(); // London: no street gangs before the first story mission
     }
   };
 

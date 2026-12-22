@@ -28,7 +28,7 @@ const moneyCache = new Map(); // toLocaleString is slow, and the HUD asks for th
 const fmtMoney = (n) => { n = Math.floor(n); const cur = G.UK ? "£" : "$"; let s = moneyCache.get(n); if (s === undefined || s[0] !== cur) { if (moneyCache.size > 400) moneyCache.clear(); s = cur + n.toLocaleString("en-GB"); moneyCache.set(n, s); } return s; };
 // On the real UK map, words written for the made-up bay city are swapped as they reach the screen (toasts, banners,
 // dialog, prompts, news), so missions and story text keep one source
-const UK_WORDS = [[/Saltwater Boys/g, "Blackwater Crew"], [/Saltwater War/g, "Blackwater War"], [/Saltwater/g, "Blackwater"], [/\$(?=\d)/g, "£"], [/over the bay/g, "over the river"], [/Bay News/g, "City Wire"], [/BAY NEWS/g, "CITY WIRE"], [/\bBAY PD\b/g, "Met Police"]];
+const UK_WORDS = [[/Saltwater Boys/g, "Blackwater Crew"], [/Saltwater War/g, "Blackwater War"], [/Saltwater/g, "Blackwater"], [/\$(?=\d)/g, "£"], [/over the bay/g, "over the river"], [/Bay News/g, "City Wire"], [/BAY NEWS/g, "CITY WIRE"], [/\bBAY PD\b/g, "Met Police"], [/Sierra Vista desert/g, "Docklands"], [/Sierra Vista: /g, "East London: "], [/Sierra Vista/g, "East London"]];
 const ukText = (s) => { if (!G.UK || typeof s !== "string") return s; for (const [re, to] of UK_WORDS) s = s.replace(re, to); return s; };
 
 // ---------- input ----------

@@ -144,6 +144,8 @@
   // on the real UK map every marker comes from real places and roads (stages 3 and 5): flag it for the map (js/ui.js)
   const ukTag = (list) => { if (G.UK) for (const k of list) k.uk = true; return list; };
   M.markers = perFrame(() => ukTag(markersNow()));
+  // what to do next when nothing is running (the HUD's objective line, js/ui.js): the next story mission
+  M.guide = () => { if (M.active || G.state.story >= STORY.length) return null; const p = poi("velvet"); return p ? { x: p.x, y: p.y, name: STORY[G.state.story].name } : null; };
   function markersNow() {
     const out = [];
     const m = M.active;
@@ -156,16 +158,25 @@
       if (m.kind === "race") { const cp = m.route.checkpoints[m.idx]; if (cp) out.push({ x: cp.x, y: cp.y, color: m.route.color, r: 100, icon: m.idx === m.route.checkpoints.length - 1 ? "🏁" : "◆", main: true, cp: true }); const n2 = m.route.checkpoints[m.idx + 1]; if (n2) out.push({ x: n2.x, y: n2.y, color: m.route.color, r: 70, icon: "◇", dim: true }); }
       return out;
     }
-    out.push(...G.campaign.available());
-    if (G.jobs) out.push(...G.jobs.available());
-    if (G.ems) out.push(...G.ems.available());
-    if (G.director) out.push(...G.director.available());
+    // London: one thing at a time. Until the first story mission is done only the story is on offer; side work
+    // (jobs, emergencies, events, courier runs) opens after it, street races after the second
+    const early = G.UK && G.state.story < 1, raceOk = !G.UK || G.state.story >= 2;
+    if (!early) {
+      out.push(...G.campaign.available());
+      if (G.jobs) out.push(...G.jobs.available());
+      if (G.ems) out.push(...G.ems.available());
+      if (G.director) out.push(...G.director.available());
+    }
     if (G.state.story < STORY.length) out.push({ x: poi("velvet").x, y: poi("velvet").y, color: "#ffd60a", r: 46, icon: "★", label: `E: Story: ${STORY[G.state.story].name}`, act: startStory });
-    out.push({ x: poi("depot").x, y: poi("depot").y, color: "#ffa028", r: 46, icon: "📦", label: "E: Start a courier job", act: startDelivery });
-    W.raceRoutes.forEach((r, i) => out.push({ x: r.start.x, y: r.start.y, color: r.color, r: 56, icon: "🏁", label: `E: Street race: ${r.name} (${fmtMoney(r.reward)})`, act: () => startRace(i) }));
+    if (!early) out.push({ x: poi("depot").x, y: poi("depot").y, color: "#ffa028", r: 46, icon: "📦", label: "E: Start a courier job", act: startDelivery });
+    if (raceOk) W.raceRoutes.forEach((r, i) => out.push({ x: r.start.x, y: r.start.y, color: r.color, r: 56, icon: "🏁", label: `E: Street race: ${r.name} (${fmtMoney(r.reward)})`, act: () => startRace(i) }));
     return out;
   }
   M.shops = perFrame(function () {
+    if (G.UK && G.state.story < 1) return ukTag([ // first steps in London: home and hospital only
+      { x: poi("safehouse").x, y: poi("safehouse").y, color: "#19f5a0", r: 50, icon: "🏠", label: "E: Your flat (save, sleep, garage)", act: () => G.ui.shop("safehouse") },
+      { x: poi("hospital").x, y: poi("hospital").y, color: "#ff4d6d", r: 46, icon: "✚", label: "E: Hospital", act: () => G.ui.shop("hospital") },
+    ]);
     return ukTag([...(G.property && !G.UK ? G.property.markers() : []), // properties have no real-map spots yet
       { x: poi("spray").x, y: poi("spray").y, color: "#ff3df2", r: 60, icon: "🎨", label: "E: Spray Shack (respray, repair, lose the cops)", act: () => G.ui.shop("spray") },
       { x: poi("dealer").x, y: poi("dealer").y, color: "#22d3ee", r: 50, icon: "🚗", label: "E: Turbo Motors dealership", act: () => G.ui.shop("dealer") },

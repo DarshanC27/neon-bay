@@ -105,7 +105,13 @@
     const m = G.missions.active;
     setText("timer", m && m.timer != null && m.kind !== "race" ? `⏱ ${Math.max(0, Math.ceil(m.timer))}s` : "");
     setClass("timer", "urgent", !!(m && m.timer != null && m.timer < 15));
-    if (!m && !G.state.objectiveHold) U.objective("");
+    if (!m && !G.state.objectiveHold) { // nothing running: say what to do next (London), instead of an empty screen
+      const g = G.UK && G.missions.guide && G.missions.guide();
+      if (!g) U.objective("");
+      else { const wp = G.state.waypoint; if (wp && wp.auto && (wp.x !== g.x || wp.y !== g.y)) { G.state.waypoint = { x: g.x, y: g.y, auto: true }; routeT = 0; } // the GPS stays on the next goal
+        const d = Math.hypot(P.x - g.x, P.y - g.y);
+        U.objective(d < 70 * 6 ? `★ ${g.name}: walk into the marker and press E to start` : P.car ? `★ Next: ${g.name}. Follow the purple route (${U.fmtDist(d)})` : `★ Next: ${g.name} (${U.fmtDist(d)}). Get in a car with F, then follow the purple route`); }
+    }
     mapT -= dt; if (mapT <= 0) { mapT = 1 / 31; drawMinimap(Math.max(dt, 1 / 31)); } // the minimap repaints at ~30 Hz
     drawSpeedo();
     U.updateDialog(dt);
@@ -318,7 +324,7 @@
     if (!G.UK) for (const c of W.CITIES) { const [x, y] = toS(c.cx, c.y0 - 120); g.font = "bold 18px Bahnschrift"; g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,0.85)"; g.strokeText(c.name.toUpperCase(), x, y); g.fillStyle = c.color; g.fillText(c.name.toUpperCase(), x, y); }
     g.font = "bold 30px Bahnschrift"; g.fillStyle = "#fff"; g.textAlign = "left"; g.fillText(G.UK ? "LONDON" : "THE BAY REGION", ox, oy - 26);
     g.font = "14px Bahnschrift"; g.fillStyle = "#9aa3c7"; g.textAlign = "right";
-    g.fillText(`Left-click: set waypoint · Right-click: clear · M / Esc: close · Neon tokens: ${got}/25`, ox + size, oy - 26);
+    g.fillText(`Left-click: set waypoint · Right-click: clear · M / Esc: close ${G.UK ? "" : ` · Neon tokens: ${got}/25`}`, ox + size, oy - 26);
   }
   function mapClick(e) {
     if (!mapView) return;

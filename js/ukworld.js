@@ -300,7 +300,7 @@
   function* makeRaces() { // a generator: each route search gets its own slice of a frame
     const tgt = P.car || P, races = [], COLORS = ["#22d3ee", "#ff3df2", "#ffd60a"], REWARD = [2000, 3000, 4500];
     for (let r = 0, tries = 0; r < 3 && tries < 9; tries++) { // a route that can't be made is tried again from another start
-      const st = lanePointIn(tgt.x, tgt.y, 250 + r * 250, 900 + r * 400, 80); if (!st) continue;
+      const st = lanePointIn(tgt.x, tgt.y, 250 + r * 250, 900 + r * 400, 80); if (!st || W.pointBlocked(st.x, st.y, 4)) continue; // never start a race inside a wall
       const legs = 3 + r, way = [st]; let ok = true;
       for (let k = 0; k < legs; k++) {
         let n = null; for (let t = 0; t < 6 && !n; t++) { n = lanePointIn(way[way.length - 1].x, way[way.length - 1].y, 700, 1400, 80); if (n && RC && RC[n.from] !== RC[st.from]) n = null; } // same piece of road network as the start
@@ -615,10 +615,16 @@
         const here = tiles.get(cx + "/" + cy);
         if (here && here.ready) { const rd = nearestRoad(tgt.x, tgt.y); if (rd) { placed = true;
           G.cars = G.cars.filter((c) => c === P.car); G.peds.length = 0; // the made-up city's parked cars and people do not belong here
-          tgt.x = rd.x; tgt.y = rd.y; tgt.a = rd.a; if (tgt.vx !== undefined) tgt.vx = tgt.vy = 0; G.render.snapCamera(); } }
+          tgt.x = rd.x; tgt.y = rd.y; tgt.a = rd.a; if (tgt.vx !== undefined) tgt.vx = tgt.vy = 0;
+          if (G.state.giveCar && !P.car && G.Car) { // a new game: the player's car waits at the kerb just ahead
+            G.state.giveCar = false; const ca = Math.cos(rd.a), sa = Math.sin(rd.a), side = W.LANE_SIDE || -1;
+            const c = new G.Car("sedan", rd.x + ca * 55 - sa * side * 22, rd.y + sa * 55 + ca * side * 22, rd.a); c.keep = true; c.mine = true; G.cars.push(c);
+          }
+          G.render.snapCamera(); } }
       }
     },
     hasRoads() { return RN.length > 0; },
+    placeAgain() { placed = false; }, // a new game: put the player (and their car) on the nearest real road again
     _rebuild() { buildGraph(); }, // tests: time a graph rebuild
     _tiles: tiles, // tests
     _shift(dx, dy) { shiftAll(dx, dy); }, // tests: a recentre

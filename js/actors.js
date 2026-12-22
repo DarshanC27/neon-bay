@@ -465,7 +465,7 @@
   G.enterNearestCar = function () {
     if (P.mode !== "ground") return false;
     let best = null, bd = 90;
-    for (const c of G.cars) { const d = dist(c.x, c.y, P.x, P.y), reach = c.s.air || c.s.boat ? 85 : 64; if (d < reach && d < bd && !c.wrecked && c.driver !== "racer" && Math.abs((P.z || 0) - c.z) < 14) { best = c; bd = d; } }
+    for (const c of G.cars) { const d0 = dist(c.x, c.y, P.x, P.y), reach = c.s.air || c.s.boat ? 85 : 64, d = c.mine && d0 < reach ? d0 - 40 : d0; /* your own car first */ if (d0 < reach && d < bd && !c.wrecked && c.driver !== "racer" && Math.abs((P.z || 0) - c.z) < 14) { best = c; bd = d; } }
     if (!best) return false;
     if (best.driver === "ai") {
       const p = makePed(0, 0, 0); p.x = best.x - Math.sin(best.a) * 26; p.y = best.y + Math.cos(best.a) * 26;

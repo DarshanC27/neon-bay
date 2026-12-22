@@ -61,12 +61,19 @@
     Object.assign(G.state, freshState()); G.stats = freshStats();
     W.tokens.forEach((t) => (t.got = false)); W.ramps.forEach((r) => (r.found = false));
     placeAtPoi("safehouse"); startCommon();
-    G.ui.banner("WELCOME TO NEON BAY", "Head to ★ The Velvet to meet Vince", "#ff3df2");
-    setTimeout(() => G.ui.toast("Tip: P opens your phone, M opens the map, Q changes the radio", "#22d3ee"), 3500);
-    setTimeout(() => G.ui.toast("Tip: walk up to any car and press F to get in", "#22d3ee"), 8000);
-    setTimeout(() => G.ui.toast("Press C to change suits: Spindle, Wraith and Nova have superpowers", "#ffd60a"), 12500);
-    setTimeout(() => G.ui.toast("Click to use the mouse to look around · LMB punch · RMB / K special power", "#22d3ee"), 17000);
-    G.state.waypoint = { x: W.pois.velvet.x, y: W.pois.velvet.y };
+    if (G.UK) { // London: a morning start, your own car at the kerb (js/ukworld.js places it), and only the tips that matter now
+      G.state.hour = 10.5; G.state.giveCar = true; if (G.ukWorld && G.ukWorld.placeAgain) G.ukWorld.placeAgain();
+      G.ui.banner("WELCOME TO LONDON", "Your car is parked beside you. Press F to get in", "#22d3ee");
+      setTimeout(() => G.ui.toast("M opens the map · P your phone · Q changes the radio", "#22d3ee"), 6000);
+      setTimeout(() => G.ui.toast("Click the game to look around with the mouse · Esc frees the cursor", "#22d3ee"), 12000);
+    } else {
+      G.ui.banner("WELCOME TO NEON BAY", "Head to ★ The Velvet to meet Vince", "#ff3df2");
+      setTimeout(() => G.ui.toast("Tip: P opens your phone, M opens the map, Q changes the radio", "#22d3ee"), 3500);
+      setTimeout(() => G.ui.toast("Tip: walk up to any car and press F to get in", "#22d3ee"), 8000);
+      setTimeout(() => G.ui.toast("Press C to change suits: Spindle, Wraith and Nova have superpowers", "#ffd60a"), 12500);
+      setTimeout(() => G.ui.toast("Click to use the mouse to look around · LMB punch · RMB / K special power", "#22d3ee"), 17000);
+    }
+    G.state.waypoint = { x: W.pois.velvet.x, y: W.pois.velvet.y, auto: true }; // follows the next goal (js/ui.js)
     G.audio.cycleStation();
     G.save();
   };
@@ -320,7 +327,7 @@
     G.render.init(document.getElementById("game"));
     if (G.ukWorld) G.ukWorld.init(); // ?world=uk: the real UK map (stage 1)
     G.ui.init(); G.campaign.init(); G.spectacle.init(); G.finale.init(); G.controls.init(); G.agents.init(); G.property.init(); if (G.net) G.net.init();
-    G.state.hour = 20.5;
+    G.state.hour = G.UK ? 10.5 : 20.5; // London opens in daylight, as a new game starts
     P.x = 40 * 64; P.y = 40 * 64;
     G.populateInitial();
     document.getElementById("btnContinue").style.display = G.hasSave() ? "" : "none";

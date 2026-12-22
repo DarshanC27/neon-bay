@@ -24,7 +24,7 @@ with sync_playwright() as p:
     ll = pg.evaluate("G.ukWorld.toLatLon(G.player.x, G.player.y)")
     check("new game starts at Trafalgar Square", abs(ll["lat"] - 51.508) < 0.003 and abs(ll["lon"] + 0.1281) < 0.004, ll)
     check("player near the origin (float precision)", pg.evaluate("Math.hypot(G.player.x, G.player.y) < 3000"))
-    check("grid city's cars and people cleared", pg.evaluate("G.peds.every(p => p.A) && G.cars.every(c => c === G.player.car || c.driver === 'ai' || c.driver === 'police')"))
+    check("grid city's cars and people cleared", pg.evaluate("G.peds.every(p => p.A) && G.cars.every(c => c === G.player.car || c.mine || c.driver === 'ai' || c.driver === 'police')"))
     check("a new game loads the map once", pg.evaluate("G.ukWorld.stats().anchors") == 1, pg.evaluate("G.ukWorld.stats().anchors"))
     check("street name shown", bool(pg.evaluate("G.world.districtAt(G.player.x, G.player.y)")))
     check("walls block (pointBlocked finds a wall)", pg.evaluate("""(() => { for (let r = 30; r < 3000; r += 30) for (let a = 0; a < 6.28; a += 0.4)
