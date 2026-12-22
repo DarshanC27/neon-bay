@@ -51,6 +51,10 @@
         if (o.isSkinnedMesh) { o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7); o.frustumCulled = true; } else o.frustumCulled = false;
         const ms = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of ms) { m.envMapIntensity = G.AMBIENT_ENV || 0.42; if (m.transparent && m.alphaTest === 0) { m.alphaTest = 0.4; m.transparent = false; } } // hair cards: cut-out, no sorting
+        // two-sided parts (hair, brows, some clothes) cast shadows like the rest of the body, so they share its shadow
+        // shader: otherwise each needs its own, compiled mid-game the first time one walks into view (200-340 ms)
+        for (const m of ms) if (m.side === THREE.DoubleSide) m.shadowSide = THREE.BackSide;
+        if (/eyebrow|eyelash/i.test(o.name + " " + ms.map((m) => m.name).join(" "))) o.castShadow = false; // too small to show
         if (key === "police_officer_usa" && G.UK) for (const m of ms) britishUniform(m);
       }
     });
@@ -59,10 +63,13 @@
     // the model is used only once its shaders are compiled and its textures are on the GPU (one goes up per frame):
     // until then people keep their simple bodies, instead of the first one on screen freezing a frame for 300 ms
     const entry = cast[key]; entry.compiled = true;
-    if (G.render && G.render.warm) { const pr = G.render.warm(scene); if (pr && pr.then) { entry.compiled = false; pr.then(() => { entry.compiled = true; }, () => { entry.compiled = true; }); } }
+    if (G.render && G.render.warm) { // its own shaders and its shadow's, both in the background
+      const prs = [G.render.warm(scene), G.render.warmShadowAsync && G.render.warmShadowAsync(scene)].filter((p) => p && p.then);
+      if (prs.length) { entry.compiled = false; Promise.all(prs).then(() => { entry.compiled = true; }, () => { entry.compiled = true; }); }
+    }
     // each body spends two frames out of sight in the shadow box as it loads: its shadow shaders (hair cards need their own)
     // compile and its meshes go up to the GPU now, not the first time that person walks on screen (a 80-160 ms stall)
-    if (G.render && G.render.warmShadow) G.render.warmShadow(THREE.SkeletonUtils.clone(scene));
+    if (G.render && G.render.warmShadow && !G.render.warmShadowAsync) G.render.warmShadow(THREE.SkeletonUtils.clone(scene)); // (older path: compiles in a frame)
   }
   // a model is used once its shader is compiled, its textures are up and it has been drawn once (render.js preDraw)
   const usable = (k) => !!(cast[k] && cast[k].ok);

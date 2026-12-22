@@ -137,13 +137,37 @@
       g.beginPath(); for (let i = 0; i < L.length; i += 2) { g.moveTo((L[i].x - x0) * sc, (L[i].y - y0) * sc); g.lineTo((L[i + 1].x - x0) * sc, (L[i + 1].y - y0) * sc); }
       g.strokeStyle = ROADCOL[Math.min(r, ROADCOL.length - 1)]; g.lineWidth = Math.max(1, (walls ? 1.6 + r * 0.75 : 0.5 + r * 0.35) * sc * 8); g.stroke(); }
   }
+  function ukPaintJob(x0, y0, key) {
+    const gen = (function* () {
+      if (!UKM.back) { UKM.back = document.createElement("canvas"); UKM.back.width = UKM.back.height = UKM.img.width; }
+      const g = UKM.back.getContext("2d"), N = 4, px = UKM.back.width / N, wu = UKM.span / N;
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        g.save(); g.translate(i * px, j * px); g.beginPath(); g.rect(0, 0, px, px); g.clip();
+        ukPaint(g, x0 + i * wu, y0 + j * wu, MS, px, px, true); g.restore(); yield;
+      }
+      [UKM.img, UKM.back] = [UKM.back, UKM.img]; UKM.x0 = x0; UKM.y0 = y0; UKM.key = key; UKM.t = G.time;
+    })();
+    return { gen, key };
+  }
   function ukMapFor(x, y) {
-    const k = ukKey(), half = UKM.span / 2, edge = 3000;
+    const half = UKM.span / 2, edge = 3000, N0 = W.nodes && W.nodes[0];
+    // a recentre moves every node by the same step: move the picture with them (no repaint, and no 3 km jump meanwhile)
+    if (N0 && UKM.img && UKM.n0 && W.nodes.length === UKM.n0.len && (N0.x !== UKM.n0.x || N0.y !== UKM.n0.y)) {
+      const dx = N0.x - UKM.n0.x, dy = N0.y - UKM.n0.y; UKM.x0 += dx; UKM.y0 += dy; UKM.key = ukKey(); if (UKM.job) UKM.job = null;
+    }
+    const k = ukKey();
+    if (N0) UKM.n0 = { x: N0.x, y: N0.y, len: W.nodes.length };
     const stale = !UKM.img || x < UKM.x0 + edge || y < UKM.y0 + edge || x > UKM.x0 + UKM.span - edge || y > UKM.y0 + UKM.span - edge || (k !== UKM.key && G.time - UKM.t > 2);
     if (!stale) return UKM;
-    if (!UKM.img) { UKM.img = document.createElement("canvas"); UKM.img.width = UKM.img.height = UKM.span * MS; }
-    UKM.x0 = x - half; UKM.y0 = y - half; UKM.key = k; UKM.t = G.time;
-    ukPaint(UKM.img.getContext("2d"), UKM.x0, UKM.y0, MS, UKM.img.width, UKM.img.height, true);
+    if (!UKM.img) { // the first picture is painted at once (behind loading); later ones a sixteenth per call (below)
+      UKM.img = document.createElement("canvas"); UKM.img.width = UKM.img.height = UKM.span * MS;
+      UKM.x0 = x - half; UKM.y0 = y - half; UKM.key = k; UKM.t = G.time;
+      ukPaint(UKM.img.getContext("2d"), UKM.x0, UKM.y0, MS, UKM.img.width, UKM.img.height, true); return UKM;
+    }
+    // repaint into a second canvas a strip at a time and swap it in when done: the whole picture at once took ~40 ms
+    if (UKM.job && UKM.job.key !== k) UKM.job = null; // the map moved (a recentre) part way through: start again
+    if (!UKM.job) UKM.job = ukPaintJob(x - half, y - half, k);
+    if (UKM.job.gen.next().done) UKM.job = null;
     return UKM;
   }
   // distance text: the real UK map is true scale (6 game units = 1 m); the grid city has always shown units as metres

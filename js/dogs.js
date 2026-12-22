@@ -47,6 +47,9 @@
       aPhase = new THREE.InstancedBufferAttribute(new Float32Array(MAXI), 1); aGait = new THREE.InstancedBufferAttribute(new Float32Array(MAXI), 1);
       geo.setAttribute("aPhase", aPhase); geo.setAttribute("aGait", aGait);
       mesh = new THREE.InstancedMesh(geo, mat, MAXI); mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; mesh.frustumCulled = false;
+      // a plain one-sided shadow (no texture): the same shadow shader as the street trees', already compiled, so the
+      // first dog on screen doesn't stop the game for 200-300 ms building one of its own
+      mat.shadowSide = THREE.BackSide; mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
       scene.add(mesh); D.ready = true; D.length = L;
       if (G.render && G.render.warm) G.render.warm(mesh); // compile its shader now, not when the first dog walks into view (a 250 ms stall)
     }, undefined, () => { failed = true; });

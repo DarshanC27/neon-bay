@@ -282,7 +282,10 @@
     },
     find(id) { let hit = null; G.render.scene.traverse((o) => { if (!hit && o.name === "landmark:" + id) hit = o; }); return hit; }, // tests / debugging
   });
+  let pre = 0;
   (function shimmer() { // falling water flickers a little
+    // behind the title, build one landmark model a frame (up to ~25 ms each), so a tile that holds one is quick to dress in play
+    if (pre < SPOTS.length && G.ukRealism && G.state && !G.state.started) { const s = SPOTS[pre++]; try { if (!mats) makeMats(); if (!cache[s.model.name]) cache[s.model.name] = s.model(); } catch (e) { /* built when its tile needs it */ } }
     if (mats) mats.spray.opacity = 0.27 + Math.sin(performance.now() * 0.011) * 0.04 + Math.sin(performance.now() * 0.023) * 0.03;
     requestAnimationFrame(shimmer);
   })();

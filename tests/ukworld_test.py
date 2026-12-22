@@ -116,6 +116,14 @@ with sync_playwright() as p:
     before = pg.evaluate("G.ukWorld.stats()"); pg.evaluate("G.ukWorld._shift(18000, -6000)"); time.sleep(1.5)
     after = pg.evaluate("G.ukWorld.stats()")
     check("recentring keeps the loaded map (no re-anchor and reload every 3 km)", after["anchors"] == before["anchors"] and after["tiles"] >= before["tiles"] - 1, [before, after])
+    # the game's own recentres move by whole collision cells, which renames the grid instead of rebuilding it: walls
+    # must still be exactly where they were (4000 random points, blocked or not, before and after the shift)
+    sc = pg.evaluate("""(() => { const W = G.world, P = G.player, pts = [];
+      for (let i = 0; i < 4000; i++) { const x = P.x + (Math.random() - 0.5) * 6000, y = P.y + (Math.random() - 0.5) * 6000; pts.push([x, y, !!W.pointBlocked(x, y, 2)]); }
+      const t = performance.now(); G.ukWorld._shift(600, -900); const ms = performance.now() - t; let bad = 0, hits = 0;
+      for (const [x, y, b] of pts) { if (!!W.pointBlocked(x + 600, y - 900, 2) !== b) bad++; if (b) hits++; }
+      return { ms: Math.round(ms), blocked: hits, mismatches: bad }; })()""")
+    check("a whole-cell recentre keeps every wall in place, quickly", sc["blocked"] > 50 and sc["mismatches"] == 0 and sc["ms"] < 40, sc)
     # travel 5 km east through the game's own update (not _shift): each ~3 km recentre happens once and keeps the real place
     time.sleep(3)
     s0 = pg.evaluate("({ ll: G.ukWorld.toLatLon(G.player.x, G.player.y), st: G.ukWorld.stats(), x: G.player.x, y: G.player.y })")

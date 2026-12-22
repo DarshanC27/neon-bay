@@ -1699,8 +1699,8 @@
   // parallel compile where it has one, so their first appearance on screen doesn't freeze the game.
   const texQueue = [];
   const TEX_SLOTS = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap", "bumpMap"];
-  R.warm = (obj) => { obj.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && !texQueue.includes(m[k])) texQueue.push(m[k]); });
-    try { ambientEnv(obj); const p = asDrawn(() => (renderer.compileAsync ? renderer.compileAsync(obj, camera, scene) : (renderer.compile(obj, camera, scene), null))); /* same target as a real frame, so the same shader variant */ if (p && p.catch) { p.catch(() => {}); return p; } } catch (e) { /* an optimisation only */ } return null; };
+  R.warm = (obj, keepLook) => { // keepLook: leave the materials' reflection strength alone (map tiles set their own) obj.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && !texQueue.includes(m[k])) texQueue.push(m[k]); });
+    try { if (!keepLook) ambientEnv(obj); const p = asDrawn(() => (renderer.compileAsync ? renderer.compileAsync(obj, camera, scene) : (renderer.compile(obj, camera, scene), null))); /* same target as a real frame, so the same shader variant */ if (p && p.catch) { p.catch(() => {}); return p; } } catch (e) { /* an optimisation only */ } return null; };
   // does any texture of this object still wait in the upload queue? (people.js keeps a model off screen until not)
   R.texPending = (obj) => { let n = false; obj.traverse((o) => { if (!n && o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && texQueue.includes(m[k])) n = true; }); return n; };
   // Shadows use their own small shaders, which a compile pass doesn't cover. The model spends two frames out of
@@ -1712,9 +1712,11 @@
   // behind the title screen (the cast starts loading there) rather than the first time someone walks into view.
   const preDrawQ = [];
   R.preDraw = (obj, done) => { preDrawQ.push({ obj, done, t: -1 }); };
-  function preDrawStep() {
+  function preDrawStep() { // one mesh of the model a frame (each first draw of a person's part costs ~50 ms here)
     const w = preDrawQ[0]; if (!w) return;
-    if (w.t < 0) { w.obj.scale.setScalar(10); w.obj.position.set(cam3.tgt.x, -60, cam3.tgt.z); scene.add(w.obj); w.t = 1; return; }
+    if (w.t < 0) { w.obj.scale.setScalar(10); w.obj.position.set(cam3.tgt.x, -60, cam3.tgt.z); w.ms = []; w.obj.traverse((o) => { if (o.isMesh) { w.ms.push(o); o.visible = false; } }); scene.add(w.obj); w.t = 0; }
+    if (w.t > 0) w.ms[w.t - 1].visible = false;
+    if (w.t < w.ms.length) { w.ms[w.t].visible = true; w.t++; return; }
     scene.remove(w.obj); preDrawQ.shift(); w.done();
   }
   function warmShadows() {
@@ -1724,6 +1726,28 @@
   // the copy is on a layer only the shadow camera sees: the main view must not draw it (that would upload every
   // texture and compile the full shader in one frame; those go gradually through warm() and the upload queue)
   const WARM_LAYER = 30;
+  // Shadow shaders compiled in the background: a stand-in for each shadow-casting mesh, with the depth material the
+  // shadow pass would make for it (same packing, side, cut-out map, skinning or instancing), compiled with no fog into
+  // the same kind of target, so the program the shadow pass asks for later is already built (else 100-350 ms each).
+  const SHADOW_SIDE = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+  R.warmShadowAsync = (obj) => {
+    if (!renderer.compileAsync || !renderer.shadowMap.enabled) return null;
+    const holder = new THREE.Group(), seen = new Set();
+    obj.traverse((o) => { if (!o.isMesh || !o.castShadow) return;
+      for (const m of [].concat(o.material)) {
+        const key = [o.isSkinnedMesh, o.isInstancedMesh, !!m.map, !!m.alphaMap, m.alphaTest > 0, m.shadowSide != null ? m.shadowSide : SHADOW_SIDE[m.side]].join();
+        if (seen.has(key)) continue; seen.add(key);
+        const d = o.customDepthMaterial ? o.customDepthMaterial.clone() : new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+        d.side = m.shadowSide != null ? m.shadowSide : SHADOW_SIDE[m.side]; d.map = m.map || null; d.alphaMap = m.alphaMap || null; d.alphaTest = m.alphaTest;
+        const k = o.isSkinnedMesh ? new THREE.SkinnedMesh(o.geometry, d) : o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, d, 1) : new THREE.Mesh(o.geometry, d);
+        if (o.isSkinnedMesh) k.bind(o.skeleton, o.bindMatrix);
+        holder.add(k);
+      } });
+    if (!holder.children.length) return null;
+    const fog = scene.fog, rt = renderer.getRenderTarget(), tm = renderer.toneMapping; scene.fog = null;
+    try { renderer.setRenderTarget(sun.shadow.map || (post && post.sceneRT) || null); renderer.toneMapping = THREE.NoToneMapping; return renderer.compileAsync(holder, sun.shadow.camera, scene); }
+    catch (e) { return null; } finally { scene.fog = fog; renderer.setRenderTarget(rt); renderer.toneMapping = tm; }
+  };
   R.warmShadow = (obj) => { if (obj.parent) return; obj.scale.setScalar(10); obj.traverse((o) => o.layers.set(WARM_LAYER)); sun.shadow.camera.layers.enable(WARM_LAYER); scene.add(obj); shadowWarm.push({ obj, t: 2 }); };
   // ...and their textures go up to the GPU one per frame, instead of all at once the first time someone is on screen
   function uploadQueued() { // behind the title a hitch is unseen: send several, so the cast is ready sooner

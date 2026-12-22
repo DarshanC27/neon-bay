@@ -24,7 +24,7 @@
   function makeAtlas() {
     const c = document.createElement("canvas"), m = document.createElement("canvas");
     c.width = m.width = AW * CELL; c.height = m.height = AH * CELL;
-    const g = c.getContext("2d"), k = m.getContext("2d");
+    const g = c.getContext("2d", { willReadFrequently: true }), k = m.getContext("2d");
     let X = 0, Y = 0, rnd = 12345;
     const R = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
     const MASK = { w: "#000", g: "#ff0000", gl: "#ffff00", p: "#0000ff", k: "#000080" };
@@ -32,7 +32,15 @@
     const shade = (x, y, w, h, a) => { g.fillStyle = a > 0 ? `rgba(255,255,255,${a})` : `rgba(0,0,0,${-a})`; g.fillRect(X + x, Y + y, w, h); };
     const glassGrad = (y, h, warm) => { const gr = g.createLinearGradient(0, Y + y, 0, Y + y + h); gr.addColorStop(0, warm ? "#6a7a86" : "#5b6f80"); gr.addColorStop(0.5, "#2c3843"); gr.addColorStop(1, "#1a2028"); return gr; };
     const glass = (x, y, w, h, lit = true) => rect(x, y, w, h, glassGrad(y, h), lit ? "gl" : "g");
-    const noise = (a, step = 2) => { for (let y = 0; y < CELL; y += step) for (let x = 0; x < CELL; x += step) { const v = R(); g.fillStyle = `rgba(${v > 0.5 ? "255,255,255" : "0,0,0"},${Math.abs(v - 0.5) * a})`; g.fillRect(X + x, Y + y, step, step); } };
+    // grain: each step x step block lightened or darkened a little; done on the pixels (one fillRect per block was ~0.5 s)
+    const noise = (a, step = 2) => {
+      const id = g.getImageData(X, Y, CELL, CELL), d = id.data;
+      for (let y = 0; y < CELL; y += step) for (let x = 0; x < CELL; x += step) {
+        const v = R(), al = Math.abs(v - 0.5) * a, c = v > 0.5 ? 255 * al : 0, k1 = 1 - al;
+        for (let yy = y; yy < y + step && yy < CELL; yy++) for (let xx = x; xx < x + step && xx < CELL; xx++) { const i = (yy * CELL + xx) * 4; d[i] = d[i] * k1 + c; d[i + 1] = d[i + 1] * k1 + c; d[i + 2] = d[i + 2] * k1 + c; }
+      }
+      g.putImageData(id, X, Y);
+    };
     const bricks = (ch, len, varA, burnt) => { // courses of bricks with lighter mortar
       for (let by = 0; by < CELL; by += ch) for (let bx = -((by / ch) % 2) * (len / 2); bx < CELL; bx += len) {
         let v = 0.84 + R() * 0.18; if (R() < burnt) v *= 0.72;
@@ -256,35 +264,52 @@
     for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.setMatrixAt(i, M.compose(v.set(L[i * 3], 0, L[i * 3 + 1]), q, one)); }
     m.castShadow = true; m.computeBoundingSphere(); group.add(m); return n; }
 
+  // kerbs and lamps come in pieces of the tile: js/ukworld.js shows each piece when it is in reach (userData.cull)
+  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _one = new THREE.Vector3(1, 1, 1), _v = new THREE.Vector3();
+  function morePieces(t, r) {
+    const st = r.street, m = _m, q = _q, up = _up, one = _one, v = _v, t0 = performance.now(); let did = 0;
+    while (r.dressAt < st.pieces.length && (did++ === 0 || performance.now() - t0 < 4)) {
+      const pc = st.pieces[r.dressAt++];
+      const g = new THREE.Group(); g.userData.cull = pc.sphere; g.userData.hold = true; g.visible = false;
+      if (pc.kerbPos.length) { const kg = new THREE.BufferGeometry(); kg.setAttribute("position", new THREE.BufferAttribute(pc.kerbPos, 3)); kg.setAttribute("normal", new THREE.BufferAttribute(pc.kerbNor, 3)); kg.computeBoundingSphere();
+        const k = new THREE.Mesh(kg, props.kerbMat); k.receiveShadow = true; g.add(k); UR.kerbTris += kg.attributes.position.count / 3; }
+      const L = pc.lamps, n = L.length / 3;
+      if (n) {
+        const poles = new THREE.InstancedMesh(poleGeo, poleMat, n), heads = new THREE.InstancedMesh(lampGeo, headMat, n), pool = new THREE.InstancedMesh(poolGeo, poolMat, n);
+        for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.compose(v.set(L[i * 3], 0, L[i * 3 + 1]), q, one); poles.setMatrixAt(i, m); heads.setMatrixAt(i, m); pool.setMatrixAt(i, m); }
+        poles.computeBoundingSphere(); heads.computeBoundingSphere(); pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pool.userData.tile = t; pools.add(pool);
+        g.add(poles, heads, pool); UR.lampTotal += n;
+      }
+      if (G.ukStreets) G.ukStreets.piece(g, pc); // markings, zebras, street trees (js/ukstreets.js)
+      t.group.add(g);
+    }
+    return r.dressAt < st.pieces.length;
+  }
   const UR = (G.ukRealism = {
     uniforms: U,
+    // Called once per frame until it returns false: the first call does the tile-wide things, later calls add its
+    // pieces (kerbs, lamps, markings, trees) a few milliseconds' worth at a time, instead of ~30 ms in one frame.
     tile(t, r) {
-      if (!atlas) { makeAtlas(); makeDetail(); makeLamps(); makeProps(); }
-      const mats = G.ukWorld && G.ukWorld.mats; if (mats && !patched) { patched = true; patchBuildings(mats.bld); }
+      if (r.dressAt != null) return morePieces(t, r);
+      r.dressAt = 0;
+      UR.prep();
       const ground = t.group.children[0]; if (ground && ground.material && ground.material.map) patchGround(ground.material);
       if (G.ukLandmarks) G.ukLandmarks.tile(t, r); // real landmark models replace the map's blocks (js/uklandmarks.js)
       const st = r.street; if (!st) return; // placed in the map worker (js/uktilework.js)
       if (st.styles) { for (let i = 0; i < 8; i++) UR.styleCount[i] += st.styles.styleCount[i]; UR.shopWalls += st.styles.shopWalls; } // London building styles (picked in the worker)
       UR.props.shelter += instanced(props.shelter, props.mat, st.shelter, t.group); UR.props.phone += instanced(props.phone, props.mat, st.phone, t.group); UR.props.post += instanced(props.post, props.mat, st.post, t.group);
-      // kerbs and lamps come in pieces of the tile: js/ukworld.js shows each piece when it is in reach (userData.cull)
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v = new THREE.Vector3();
-      for (const pc of st.pieces) {
-        const g = new THREE.Group(); g.userData.cull = pc.sphere; g.userData.hold = true; g.visible = false;
-        if (pc.kerbPos.length) { const kg = new THREE.BufferGeometry(); kg.setAttribute("position", new THREE.BufferAttribute(pc.kerbPos, 3)); kg.setAttribute("normal", new THREE.BufferAttribute(pc.kerbNor, 3)); kg.computeBoundingSphere();
-          const k = new THREE.Mesh(kg, props.kerbMat); k.receiveShadow = true; g.add(k); UR.kerbTris += kg.attributes.position.count / 3; }
-        const L = pc.lamps, n = L.length / 3;
-        if (n) {
-          const poles = new THREE.InstancedMesh(poleGeo, poleMat, n), heads = new THREE.InstancedMesh(lampGeo, headMat, n), pool = new THREE.InstancedMesh(poolGeo, poolMat, n);
-          for (let i = 0; i < n; i++) { q.setFromAxisAngle(up, L[i * 3 + 2]); m.compose(v.set(L[i * 3], 0, L[i * 3 + 1]), q, one); poles.setMatrixAt(i, m); heads.setMatrixAt(i, m); pool.setMatrixAt(i, m); }
-          poles.computeBoundingSphere(); heads.computeBoundingSphere(); pool.computeBoundingSphere(); pool.renderOrder = 2; pool.visible = poolMat.opacity > 0; pool.userData.tile = t; pools.add(pool);
-          g.add(poles, heads, pool); UR.lampTotal += n;
-        }
-        if (G.ukStreets) G.ukStreets.piece(g, pc); // markings, zebras, street trees (js/ukstreets.js)
-        t.group.add(g);
-      }
+      return st.pieces.length > 0;
     },
+    // textures, lamp and prop shapes, and the building shader patch: made behind the title (below), else on the first tile
+    prep() {
+      if (!atlas) { makeAtlas(); makeDetail(); makeLamps(); makeProps(); }
+      const mats = G.ukWorld && G.ukWorld.mats; if (mats && !patched) { patched = true; patchBuildings(mats.bld); }
+    },
+    groundPatch: (mat) => { if (!atlas) UR.prep(); patchGround(mat); }, // js/ukworld.js, as each tile's ground is made: compiled once, patched
     lampTotal: 0, kerbTris: 0, styleCount: [0, 0, 0, 0, 0, 0, 0, 0], shopWalls: 0, styles: ST, props: { shelter: 0, phone: 0, post: 0 }, facadePatched: () => patched, colored, propMat: () => props.mat,
   });
+  // behind the title: the facade pictures and the patched building shader are ready before the first building is drawn
+  (function prepSoon() { if (G.ukWorld && G.ukWorld.mats) { try { UR.prep(); } catch (e) { /* made on the first tile instead */ } return; } requestAnimationFrame(prepSoon); })();
   // ---------- real London weather on start (Open-Meteo: free, no key; only London's fixed coordinates are sent) ----------
   // Rain and cloud now in London set the game's weather for its first stretch; after that the usual cycle takes over.
   // Automated test browsers (navigator.webdriver) keep the game's own weather so test runs stay repeatable.

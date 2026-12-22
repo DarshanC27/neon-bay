@@ -25,6 +25,7 @@
   const tiles = new Map(); let gen = 0, anchors = 0, placed = false, lastX = 0, lastY = 0, inGame = false;
   const workers = [], pending = new Map(); let jobId = 0, rr = 0;
   const segs = new Map(); // collision hash: cell -> wall segments (game units)
+  let kX = 0, kY = 0; // cell key offset: a recentre by whole cells moves this, not every key (shiftSegs)
   let mats = null;
 
   function makeMats() {
@@ -54,7 +55,7 @@
     const key = tx + "/" + ty; if (tiles.has(key)) return;
     const t = { key, tx, ty, ready: false, group: null, myGen: gen, segs: [] };
     tiles.set(key, t);
-    const mob = G.settings && G.settings.mobile, texSize = ring === 0 ? (mob ? 1024 : 2048) : mob ? 512 : 1024;
+    const mob = G.settings && G.settings.mobile, texSize = ring === 0 ? (mob ? 1024 : 2048) : 512; // outer tiles: 512 px (1024 px took 60-75 ms of GPU work to arrive while driving; the road surface looks the same)
     run({ z: Z, x: tx, y: ty, k: scale / C, texSize, detail: ring <= 1, flat: true, street: !!G.ukRealism, mob: !!mob, chunks: PIECES }).then((r) => {
       if (t.myGen !== gen || tiles.get(key) !== t) { if (r.texture && r.texture.close) r.texture.close(); return; }
       if (r.error) { t.failed = true; t.error = r.error; return; }
@@ -71,6 +72,7 @@
     // texture upload is ~3x slower on laptop GPUs (a 1024 px tile 35 ms instead of 13), and it lands in one frame
     const tex = new THREE.Texture(r.texture); tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.flipY = false; tex.needsUpdate = true;
     const ground = new THREE.Mesh(gg, groundMat(tex)); ground.receiveShadow = true; group.add(ground);
+    if (G.ukRealism && G.ukRealism.groundPatch) G.ukRealism.groundPatch(ground.material); // its final shader from the start (js/ukrealism.js)
     // buildings come in pieces (js/earth/osm_worker.js chunkMesh): each is shown when revealed and in reach (cullParts)
     for (const b of r.buildings.chunks || (r.buildings.idx && r.buildings.idx.length ? [r.buildings] : [])) {
       const bg = new THREE.BufferGeometry();
@@ -102,8 +104,8 @@
     for (let i = 0; i < Wl.length; i += 5) t.segs.push({ kind: "seg", x0: 0, y0: 0, x1: 0, y1: 0, mx0: Wl[i], mz0: Wl[i + 1], mx1: Wl[i + 2], mz1: Wl[i + 3], height: Wl[i + 4] * S, h3: Wl[i + 4] * S, i: 0 });
     Object.assign(t, { group, T: r.T, names: r.names, roadLines: r.roadLines, footLines: r.footLines, pois: r.pois || [], ready: true, tex: r.texture });
     placeSegs(t); rgDirty = true;
-    group.visible = false; scene.add(group); try { renderer.initTexture(tex); } catch (e) { /* uploads on first draw instead */ } // the ground texture goes up to the GPU this frame; the meshes when shown (next frame)
-    showQ.push(t); if (G.ukRealism) dressQ.push([t, r]); // realism pass adds to the tile's group (js/ukrealism.js), on a later frame
+    group.visible = false; scene.add(group); t.groundTex = tex; // the ground texture goes up to the GPU next frame, on its own; the meshes when shown (the frame after)
+    if (G.ukRealism) dressQ.push([t, r]); else showQ.push(t); // realism pass adds to the tile's group (js/ukrealism.js) before it is shown
   }
   // Pieces of tiles (buildings, kerbs, lamps) are drawn only when they could be seen: a piece wholly past the haze
   // (scene.fog.far, where everything is the fog colour) is skipped, and the renderer's own view test does the rest.
@@ -132,8 +134,14 @@
     for (const s of t.segs) {
       s.x0 = gx + s.mx0 * S; s.y0 = gy + s.mz0 * S; s.x1 = gx + s.mx1 * S; s.y1 = gy + s.mz1 * S; s.i = s.i || ++segId;
       const cx0 = Math.floor(Math.min(s.x0, s.x1) / CELL), cx1 = Math.floor(Math.max(s.x0, s.x1) / CELL), cy0 = Math.floor(Math.min(s.y0, s.y1) / CELL), cy1 = Math.floor(Math.max(s.y0, s.y1) / CELL);
-      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) { const k = cx * 65536 + cy; let a = segs.get(k); if (!a) segs.set(k, (a = [])); a.push(s); }
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) { const k = (cx - kX) * 65536 + cy - kY; let a = segs.get(k); if (!a) segs.set(k, (a = [])); a.push(s); }
     }
+  }
+  // a recentre by whole grid cells moves every wall segment and the cell key offset, instead of hashing ~170k
+  // segments again (13-20 ms, part of the recentre frame's hitch)
+  function shiftSegs(dx, dy) {
+    for (const t of tiles.values()) if (t.ready) for (const s of t.segs) { s.x0 += dx; s.y0 += dy; s.x1 += dx; s.y1 += dy; }
+    kX += dx / CELL; kY += dy / CELL;
   }
   function rehash() { segs.clear(); for (const t of tiles.values()) if (t.ready) placeSegs(t); }
   function groundMat(tex) {
@@ -153,13 +161,25 @@
   function unplaceSegs(t) { // take one tile's walls out of the collision hash (cheaper than rebuilding it for every tile)
     for (const s of t.segs) {
       const cx0 = Math.floor(Math.min(s.x0, s.x1) / CELL), cx1 = Math.floor(Math.max(s.x0, s.x1) / CELL), cy0 = Math.floor(Math.min(s.y0, s.y1) / CELL), cy1 = Math.floor(Math.max(s.y0, s.y1) / CELL);
-      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) { const k = cx * 65536 + cy, a = segs.get(k); if (!a) continue; const i = a.indexOf(s); if (i >= 0) { a[i] = a[a.length - 1]; a.pop(); if (!a.length) segs.delete(k); } }
+      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) { const k = (cx - kX) * 65536 + cy - kY, a = segs.get(k); if (!a) continue; const i = a.indexOf(s); if (i >= 0) { a[i] = a[a.length - 1]; a.pop(); if (!a.length) segs.delete(k); } }
     }
+  }
+  const isUnder = (o, p) => { for (let q = o; q; q = q.parent) if (q === p) return true; return false; };
+  // a dressed tile's shaders (and its shadows') compile in the background; it is shown once they are ready, so no piece
+  // of it stops a frame to compile one when first drawn (100-370 ms each). Shaders seen before are ready at once.
+  function shaderThenShow(t) {
+    const ps = [G.render.warm && G.render.warm(t.group, true), G.render.warmShadowAsync && G.render.warmShadowAsync(t.group)].filter((p) => p && p.then);
+    const go = () => { if (!t.dead) showQ.push(t); };
+    if (ps.length) Promise.all(ps).then(go, go); else go();
   }
   function dispose(t) {
     t.dead = true; if (!t.group) return; rgDirty = true;
     scene.remove(t.group);
-    t.group.traverse((o) => { if (o.geometry && o.geometry !== mats.trunkGeo && o.geometry !== mats.crownGeo) o.geometry.dispose(); if (o.material && o.material.map && o.material !== mats.bld) { o.material.map.dispose(); o.material.dispose(); } });
+    // instanced things (lamps, shelters, trees, beacons) share one shape across every tile: free only their own
+    // per-instance data; landmark shapes are cached for when their tile comes back. Disposing the shared shapes made
+    // every remaining tile's copies go up to the GPU again on the next frame.
+    let lm = null; t.group.traverse((o) => { if (o.name && o.name.startsWith("landmark:")) lm = o; });
+    t.group.traverse((o) => { if (o.isInstancedMesh) o.dispose(); else if (o.geometry && !(lm && isUnder(o, lm))) o.geometry.dispose(); if (o.material && o.material.map && o.material !== mats.bld) { o.material.map.dispose(); o.material.dispose(); } });
     if (t.tex && t.tex.close) t.tex.close();
   }
 
@@ -168,7 +188,7 @@
   W.query = (x, y, r) => {
     const out = []; qStamp++;
     for (let cx = Math.floor((x - r) / CELL); cx <= Math.floor((x + r) / CELL); cx++) for (let cy = Math.floor((y - r) / CELL); cy <= Math.floor((y + r) / CELL); cy++) {
-      const a = segs.get(cx * 65536 + cy); if (a) for (const s of a) if (s.q !== qStamp) { s.q = qStamp; out.push(s); }
+      const a = segs.get((cx - kX) * 65536 + cy - kY); if (a) for (const s of a) if (s.q !== qStamp) { s.q = qStamp; out.push(s); }
     }
     return out;
   };
@@ -263,7 +283,7 @@
     for (const c of G.cars) if (c.ai && c.ai.path) c.ai.path = null; // police / ambulance routes are re-planned
     const seen = new Set([P, ...G.cars, ...G.peds, G.state.waypoint]); // already moved above
     shiftTree(G.missions && G.missions.active, dx, dy, seen, 0); shiftTree(W.raceRoutes, dx, dy, seen, 0);
-    rehash(); placePlaces(); if (G.render.snapCamera) G.render.snapCamera();
+    if (dx % CELL === 0 && dy % CELL === 0) shiftSegs(dx, dy); else rehash(); placePlaces(); if (G.render.snapCamera) G.render.snapCamera();
   }
 
   // every {x, y} point inside an active mission / job / race (targets, checkpoints, drop-offs...) moves with the world
@@ -574,19 +594,19 @@
       }
       lastX = tgt.x; lastY = tgt.y;
       if (Math.hypot(tgt.x - OX, tgt.y - OY) > 3000 * S) { // ~3 km out: shift everything back so the player is near the origin
-        const dx = Math.round(OX - tgt.x), dy = Math.round(OY - tgt.y); ou -= dx / (scale * S); ov -= dy / (scale * S);
+        const dx = Math.round((OX - tgt.x) / 300) * 300, dy = Math.round((OY - tgt.y) / 300) * 300; /* whole collision cells (shiftSegs) */ ou -= dx / (scale * S); ov -= dy / (scale * S);
         OX -= dx; OY -= dy; shiftAll(dx, dy); // the new origin is where the player is; the shift brings it (and them) back to OX, OY
       }
       const [cx, cy] = tileOf(tgt.x, tgt.y), R = tgt.z > 400 ? 2 : 1, list = [];
       for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) list.push([dx * dx + dy * dy, cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy))]);
       list.sort((a, b) => a[0] - b[0]); for (const [, x, y, ring] of list) want(x, y, ring);
-      for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { if (t.ready) unplaceSegs(t); dispose(t); tiles.delete(t.key); }
+      for (const t of tiles.values()) if (Math.max(Math.abs(t.tx - cx), Math.abs(t.ty - cy)) > R + 1) { if (t.ready) unplaceSegs(t); dispose(t); tiles.delete(t.key); break; } // one a frame
       // at most once a second, and once every tile that has arrived is in (pavements by a neighbour's walls are checked against them)
       if (rgDirty && !rgJob && !buildQ.length && G.time - rgAt > 1) { rgDirty = false; rgAt = G.time; rgJob = graphJob(); rgShift = shiftN; }
       if (UKW_cull) UKW_cull();
-      if (showQ.length) { const t = showQ.shift(); if (!t.dead) t.group.visible = true; }
+      if (showQ.length) { const t = showQ[0]; if (!t.texUp) { t.texUp = true; if (!t.dead) try { renderer.initTexture(t.groundTex); } catch (e) { /* uploads on first draw */ } } else { showQ.shift(); if (!t.dead) t.group.visible = true; } }
       else if (buildQ.length) { const [t, r] = buildQ.shift(); if (t.myGen === gen && tiles.get(t.key) === t) build(t, r); else if (r.texture && r.texture.close) r.texture.close(); }
-      else if (dressQ.length) { const [t, r] = dressQ.shift(); if (!t.dead) G.ukRealism.tile(t, r); }
+      else if (dressQ.length) { const [t, r] = dressQ[0]; if (t.dead || !G.ukRealism.tile(t, r)) { dressQ.shift(); if (!t.dead) shaderThenShow(t); } } // a few pieces a frame
       if (rgJob) { // a few ms per frame; a recentre mid-build makes its coordinates stale, so it starts again
         if (rgShift !== shiftN) { rgJob = null; rgDirty = true; }
         else { const t0 = performance.now(); let k = 0; rgDL = t0 + 2; while (rgJob && performance.now() - t0 < 2) { if (rgJob.next().done) rgJob = null; k++; } rgSlice = Math.max(rgSlice, performance.now() - t0); }
