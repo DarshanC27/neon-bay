@@ -114,22 +114,38 @@
     };
     mat.needsUpdate = true;
   }
+  // Where rain collects: soft tileable blotches (white = puddle). Wet ground darkens, puddles more, and reflects the
+  // sky (the fog colour) the way wet tarmac does: faintly from above, strongly at a low angle down the street.
+  let puddles = null;
+  function makePuddles() {
+    const N = 128, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, N, N);
+    let sd = 7; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < 26; i++) { const x = rnd() * N, y = rnd() * N, rad = 5 + rnd() * 16, sq = 0.45 + rnd() * 0.8, rot = rnd() * 3.14;
+      for (const [ox, oy] of [[0, 0], [N, 0], [-N, 0], [0, N], [0, -N]]) { g.save(); g.translate(x + ox, y + oy); g.rotate(rot); g.scale(1, sq);
+        const gr = g.createRadialGradient(0, 0, 0, 0, 0, rad); gr.addColorStop(0, "rgba(255,255,255,0.95)"); gr.addColorStop(0.65, "rgba(255,255,255,0.5)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rad, 0, 6.2832); g.fill(); g.restore(); } }
+    puddles = new THREE.CanvasTexture(c); puddles.wrapS = puddles.wrapT = THREE.RepeatWrapping;
+  }
   function patchGround(mat) {
     if (mat.userData.uk) return; mat.userData.uk = true;
     mat.customProgramCacheKey = () => "ukground1";
     const base = mat.onBeforeCompile; // js/ukworld.js groundMat: the map with its sRGB decode; the grain and wet go after it
     mat.onBeforeCompile = (sh, r) => {
       base.call(mat, sh, r);
-      sh.uniforms.ukDetail = { value: detail }; sh.uniforms.ukWet = U.wet;
+      sh.uniforms.ukDetail = { value: detail }; sh.uniforms.ukWet = U.wet; sh.uniforms.ukPuddle = { value: puddles }; sh.uniforms.ukSky = { value: G.render.scene.fog ? G.render.scene.fog.color : new THREE.Color(0.5, 0.55, 0.6) };
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nukWP = (modelMatrix * vec4(transformed, 1.0)).xz;");
-      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP; uniform sampler2D ukDetail; uniform float ukWet;")
+      sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP; uniform sampler2D ukDetail, ukPuddle; uniform float ukWet; uniform vec3 ukSky;")
         .replace("#include <map_fragment>", `#include <map_fragment>
           // fine grain at ~0.25 m and ~2 m (6 game units = 1 m), fading out with distance so it never shimmers
           float dd = length(vViewPosition);
           float gr = texture2D(ukDetail, ukWP / 64.0).r * 0.6 + texture2D(ukDetail, ukWP / 420.0).r * 0.4;
           diffuseColor.rgb *= mix(1.0, 0.55 + 0.9 * gr, clamp(1.0 - dd / 2600.0, 0.0, 1.0));
-          diffuseColor.rgb *= 1.0 - 0.35 * ukWet;`);
+          float ukPud = ukWet > 0.01 ? texture2D(ukPuddle, ukWP / 150.0).r : 0.0;
+          float ukWm = ukWet * (0.45 + 0.55 * ukPud);
+          diffuseColor.rgb *= 1.0 - 0.35 * ukWet - 0.4 * ukWet * ukPud;
+          float ukFr = pow(1.0 - clamp(abs(dot(normalize(vNormal), normalize(vViewPosition))), 0.0, 1.0), 3.0);
+          totalEmissiveRadiance += ukSky * ukWm * (0.015 + 0.55 * ukFr) * (0.5 + 0.7 * ukPud);`);
     };
     mat.needsUpdate = true;
   }
@@ -190,7 +206,7 @@
   const UR = (G.ukRealism = {
     uniforms: U,
     tile(t, r) {
-      if (!atlas) { makeAtlas(); makeDetail(); makeLamps(); makeProps(); }
+      if (!atlas) { makeAtlas(); makeDetail(); makePuddles(); makeLamps(); makeProps(); }
       const mats = G.ukWorld && G.ukWorld.mats; if (mats && !patched) { patched = true; patchBuildings(mats.bld); }
       const ground = t.group.children[0]; if (ground && ground.material && ground.material.map) patchGround(ground.material);
       if (G.ukLandmarks) G.ukLandmarks.tile(t, r); // real landmark models replace the map's blocks (js/uklandmarks.js)
@@ -218,7 +234,7 @@
   (function tick() {
     const h = G.state ? G.state.hour : 12, dark = G.render.darkness ? Math.min(1, G.render.darkness(h) / 0.68) : 0;
     U.night.value = Math.max(0, Math.min(1, (dark - 0.25) / 0.6)); U.wet.value = G.render.wetness ? G.render.wetness() : 0;
-    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * 0.55; for (const p of pools) { if (p.userData.tile.dead) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
+    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * (0.55 + 0.35 * U.wet.value); /* wet pavement throws the lamp light back brighter */ for (const p of pools) { if (p.userData.tile.dead) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
     requestAnimationFrame(tick);
   })();
 })();
