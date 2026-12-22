@@ -1726,7 +1726,9 @@
   const WARM_LAYER = 30;
   R.warmShadow = (obj) => { if (obj.parent) return; obj.scale.setScalar(10); obj.traverse((o) => o.layers.set(WARM_LAYER)); sun.shadow.camera.layers.enable(WARM_LAYER); scene.add(obj); shadowWarm.push({ obj, t: 2 }); };
   // ...and their textures go up to the GPU one per frame, instead of all at once the first time someone is on screen
-  function uploadQueued() { const t = texQueue.shift(); if (t) try { renderer.initTexture(t); } catch (e) { /* uploads on first use instead */ } }
+  function uploadQueued() { // behind the title a hitch is unseen: send several, so the cast is ready sooner
+    for (let k = G.state && G.state.started ? 1 : 6; k > 0; k--) { const t = texQueue.shift(); if (!t) return; try { renderer.initTexture(t); } catch (e) { /* uploads on first use instead */ } }
+  }
   let carGlass, carChrome, carTrim, blobMat, crackMat;
   // Car bodies: a side profile (bumper, sloped hood, raked windshield, tapered cabin, trunk) extruded across the
   // car's width with rounded edges. Built once per car type and part, then shared by every car of that type.

@@ -80,6 +80,7 @@
     return list[Math.abs(h) % list.length];
   };
   P.has = (k) => !!cast[k];
+  P.readyCount = () => Object.values(cast).filter((c) => c.ok).length; // models usable now (tests)
   P.template = (k) => cast[k] && cast[k].scene; // the loaded model (for tests and previews: clone it, don't add it)
 
   // ---- attach a real body to a procedural rig ----
