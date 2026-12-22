@@ -253,7 +253,7 @@
       for (const id of n.nb) { const m = W.nodes[id], d = (Math.cos(car.a) * (m.x - n.x) + Math.sin(car.a) * (m.y - n.y)) / (Math.hypot(m.x - n.x, m.y - n.y) || 1); if (d > bd) { bd = d; ai.to = id; } }
       ai.next = chooseNext(ai.from, ai.to); // steers from the new road next frame
     }
-    const look = Math.min(along + 80, segLen + 20);
+    const look = Math.min(along + Math.max(35, Math.min(80, car.speed * 0.4)), segLen + 20); // a nearer aim at low speed: out of a turn the car is back in its lane sooner
     const ax = from.x + dx * look + rx * lane, ay = from.y + dy * look + ry * lane;
     c.s = clamp(angDiff(car.a, Math.atan2(ay - car.y, ax - car.x)) * 2.4, -1, 1);
     const nx = W.nodes[ai.next];
@@ -295,6 +295,13 @@
       ai.stuck += dt;
       if (ai.stuck > 2.4) {
         ai.stuck = 0; ai.rev = 1.1; ai.revSteer = -c.s || 1;
+        // pushed into a building (a crash, a tight real-world corner): reversing can't get it out, so it goes back to its
+        // road, at the nearer end of the edge it was on, facing along it
+        if (W.pointBlocked && W.pointBlocked(car.x, car.y) && W.nodes[ai.from]) {
+          const f = W.nodes[ai.from], t2 = W.nodes[ai.to], ex2 = t2.x - f.x, ey2 = t2.y - f.y, l2 = Math.hypot(ex2, ey2) || 1, sd = W.LANE_SIDE || 1, lw = f.lw || 20;
+          car.x = f.x + (ex2 / l2) * Math.min(40, l2 / 2) - (ey2 / l2) * sd * lw; car.y = f.y + (ey2 / l2) * Math.min(40, l2 / 2) + (ex2 / l2) * sd * lw; car.a = Math.atan2(ey2, ex2);
+          if (car.vx !== undefined) car.vx = car.vy = 0; car.speed = 0; ai.rev = 0;
+        }
         ai.stuckN = ai.stuckEdge === ai.to ? (ai.stuckN || 0) + 1 : 1; ai.stuckEdge = ai.to;
         if (ai.stuckN >= 2 && W.nodes[ai.from] && W.nodes[ai.to].nb.includes(ai.from)) { const f = ai.from; ai.from = ai.to; ai.to = f; ai.next = chooseNext(ai.from, ai.to); ai.stuckN = 0; }
       }
