@@ -223,8 +223,8 @@
     // a warm pool of light on the road under each lamp (additive decal, no real light: that would cost too much)
     const pc = document.createElement("canvas"); pc.width = pc.height = 128; const pg = pc.getContext("2d"), rg = pg.createRadialGradient(64, 64, 0, 64, 64, 64);
     rg.addColorStop(0, "rgba(255,255,255,1)"); rg.addColorStop(0.35, "rgba(255,255,255,0.55)"); rg.addColorStop(1, "rgba(255,255,255,0)"); pg.fillStyle = rg; pg.fillRect(0, 0, 128, 128);
-    poolGeo = new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.08, -2.2);
-    poolMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pc), color: 0xffb870, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true });
+    poolGeo = new THREE.PlaneGeometry(8, 8).rotateX(-Math.PI / 2).translate(0, 0.08, -2.2);
+    poolMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(pc), color: 0xffd9a8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: true });
     headMat = new THREE.MeshStandardMaterial({ color: 0x9a9a92, emissive: 0xffc98a, emissiveIntensity: 0, roughness: 0.4 });
   }
   function mergeGeos(list) { // non-indexed merge of plain position/normal geometries
@@ -334,7 +334,7 @@
       if (!sunLight) sc.traverse((o) => { if (o.isDirectionalLight && o.castShadow) sunLight = o; });
       if (sunLight) { U.sunDir.value.subVectors(sunLight.position, sunLight.target.position).normalize(); U.sunCol.value.copy(sunLight.color); U.sunK.value = Math.max(0, Math.min(1, U.sunDir.value.y * 4)) * (1 - U.night.value) * Math.min(1, sunLight.intensity / 2); }
     }
-    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * (0.55 + 0.35 * U.wet.value); /* wet pavement throws the lamp light back brighter */ for (const p of pools) { if (p.userData.tile.dead) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
+    if (headMat) { headMat.emissiveIntensity = U.night.value * 3.5; poolMat.opacity = U.night.value * (0.22 + 0.25 * U.wet.value); /* wet pavement throws the lamp light back brighter */ for (const p of pools) { if (p.userData.tile.dead) pools.delete(p); else p.visible = poolMat.opacity > 0.01; } }
     requestAnimationFrame(tick);
   })();
 })();

@@ -289,7 +289,7 @@ function build(layers, dem, T, S, detail) {
       for (let k = 0; k < n; k++) { const a = xs[k] * ux + zs[k] * uz, b = -xs[k] * uz + zs[k] * ux; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
       const ar = (a1 - a0) * (b1 - b0); if (!best || ar < best.ar) best = { ar, ux, uz, a0, a1, b0, b1 };
     }
-    if (!best) return false;
+    if (!best || Math.min(best.a1 - best.a0, best.b1 - best.b0) < 4) return false; // too narrow for a house: keep it flat
     let fa = 0; for (let q = 0; q < n; q++) { const k = (q + 1) % n; fa += xs[q] * zs[k] - xs[k] * zs[q]; }
     if (Math.abs(fa) / 2 < best.ar * 0.85) return false;
     let { ux, uz, a0, a1, b0, b1 } = best;

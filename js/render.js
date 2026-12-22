@@ -2268,6 +2268,12 @@
       camera.fov = fc.fov; camera.updateProjectionMatrix(); cam3.tgt.set(fc.lx, fc.lz, fc.ly); cam.x = fc.lx; cam.y = fc.ly; return;
     }
     const k = 1 - Math.exp(-dt * 7);
+    if (attract && G.UK) { // London title: a slow, low orbit over Trafalgar Square, the map's start point (it sits at 40*64, 40*64 until a game starts)
+      const t = G.time * 0.04, cx = 40 * 64, cy = 40 * 64;
+      cam3.tgt.set(cx, 0, cy); P.x = cx; P.y = cy; cam.x = cx; cam.y = cy;
+      camera.position.set(cx + Math.cos(t) * 520, 170, cy + Math.sin(t) * 520); camera.lookAt(cx, 30, cy);
+      camera.fov = 55; camera.updateProjectionMatrix(); return;
+    }
     if (attract) {
       const t = G.time * 0.05, cx = 40 * 64 + Math.cos(t) * 1400, cy = 40 * 64 + Math.sin(t * 1.3) * 1200;
       cam3.tgt.set(cx, 0, cy); P.x = cx; P.y = cy; cam.x = cx; cam.y = cy;
