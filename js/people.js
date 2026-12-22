@@ -56,13 +56,26 @@
     });
     let hipY = 0.94; scene.traverse((o) => { if (o.isBone && o.name === "Hips") hipY = o.position.y; });
     cast[key] = { scene, hipY }; P.ready = true;
-    if (G.render && G.render.warm) G.render.warm(scene);
+    // the model is used only once its shaders are compiled and its textures are on the GPU (one goes up per frame):
+    // until then people keep their simple bodies, instead of the first one on screen freezing a frame for 300 ms
+    const entry = cast[key]; entry.compiled = true;
+    if (G.render && G.render.warm) { const pr = G.render.warm(scene); if (pr && pr.then) { entry.compiled = false; pr.then(() => { entry.compiled = true; }, () => { entry.compiled = true; }); } }
     // each body spends two frames out of sight in the shadow box as it loads: its shadow shaders (hair cards need their own)
     // compile and its meshes go up to the GPU now, not the first time that person walks on screen (a 80-160 ms stall)
     if (G.render && G.render.warmShadow) G.render.warmShadow(THREE.SkeletonUtils.clone(scene));
   }
+  // a model is used once its shader is compiled, its textures are up and it has been drawn once (render.js preDraw)
+  const usable = (k) => !!(cast[k] && cast[k].ok);
+  P.settle = function () { // every frame, from the renderer
+    if (!P.ready && !P.loading && !P.failed && G.state && !G.state.started) { // load the cast behind the title once the first map tiles are in
+      const s = G.ukWorld && G.ukWorld.stats(); if (!s || (s.tiles > 0 && s.busy === 0)) P.load();
+    }
+    for (const k in cast) { const c = cast[k]; if (c.ok || c.drawing || !c.compiled || (G.render.texPending && G.render.texPending(c.scene))) continue;
+      if (!G.render.preDraw) { c.ok = true; continue; }
+      c.drawing = true; G.render.preDraw(THREE.SkeletonUtils.clone(c.scene), () => { c.ok = true; }); }
+  };
   P.pick = function (key, role) {
-    const list = (ROLE[role] || CIVILIANS).filter((k) => cast[k]); if (!list.length) return null;
+    const list = (ROLE[role] || CIVILIANS).filter(usable); if (!list.length) return null;
     let h = 7; const s = String(key); for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
     return list[Math.abs(h) % list.length];
   };
@@ -105,7 +118,7 @@
   }
   function dropBody(b) { b.mixer.stopAllAction(); b.mixer.uncacheRoot(b.model); const done = new Set(); b.model.traverse((o) => { if (o.isSkinnedMesh && o.skeleton && !done.has(o.skeleton)) { done.add(o.skeleton); o.skeleton.dispose(); } }); }
   P.attach = function (R, key, force) {
-    if (!cast[key] || R.real || P.active >= P.MAX) return false;
+    if (!usable(key) || R.real || P.active >= P.MAX) return false;
     let body = pool[key] && pool[key].pop();
     if (!body) { if (P.budget <= 0 && !force) return false; P.budget--; body = freshBody(key); }
     const { model, holder, bones, rest, mixer, actions } = body;

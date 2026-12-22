@@ -1700,15 +1700,31 @@
   const texQueue = [];
   const TEX_SLOTS = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "alphaMap", "bumpMap"];
   R.warm = (obj) => { obj.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && !texQueue.includes(m[k])) texQueue.push(m[k]); });
-    try { ambientEnv(obj); const p = asDrawn(() => (renderer.compileAsync ? renderer.compileAsync(obj, camera, scene) : (renderer.compile(obj, camera, scene), null))); /* same target as a real frame, so the same shader variant */ if (p && p.catch) p.catch(() => {}); } catch (e) { /* an optimisation only */ } };
+    try { ambientEnv(obj); const p = asDrawn(() => (renderer.compileAsync ? renderer.compileAsync(obj, camera, scene) : (renderer.compile(obj, camera, scene), null))); /* same target as a real frame, so the same shader variant */ if (p && p.catch) { p.catch(() => {}); return p; } } catch (e) { /* an optimisation only */ } return null; };
+  // does any texture of this object still wait in the upload queue? (people.js keeps a model off screen until not)
+  R.texPending = (obj) => { let n = false; obj.traverse((o) => { if (!n && o.material) for (const m of [].concat(o.material)) for (const k of TEX_SLOTS) if (m[k] && texQueue.includes(m[k])) n = true; }); return n; };
   // Shadows use their own small shaders, which a compile pass doesn't cover. The model spends two frames out of
   // sight below the street inside the shadow box, so those compile now (once for all people) rather than the moment
   // the first person steps into the sunlight.
   const shadowWarm = [];
+  // A model's first draw in the main view prepares its full shader on the GPU side (300 ms on a laptop iGPU, and it
+  // cannot be split up). people.js has each model drawn once here, for one frame under the street, so that happens
+  // behind the title screen (the cast starts loading there) rather than the first time someone walks into view.
+  const preDrawQ = [];
+  R.preDraw = (obj, done) => { preDrawQ.push({ obj, done, t: -1 }); };
+  function preDrawStep() {
+    const w = preDrawQ[0]; if (!w) return;
+    if (w.t < 0) { w.obj.scale.setScalar(10); w.obj.position.set(cam3.tgt.x, -60, cam3.tgt.z); scene.add(w.obj); w.t = 1; return; }
+    scene.remove(w.obj); preDrawQ.shift(); w.done();
+  }
   function warmShadows() {
+    preDrawStep(); if (G.people && G.people.settle) G.people.settle();
     for (let i = shadowWarm.length - 1; i >= 0; i--) { const w = shadowWarm[i]; if (w.t-- > 0) { w.obj.position.set(cam3.tgt.x, -60, cam3.tgt.z); sun.shadow.needsUpdate = true; } else { scene.remove(w.obj); shadowWarm.splice(i, 1); } }
   }
-  R.warmShadow = (obj) => { if (obj.parent) return; obj.scale.setScalar(10); scene.add(obj); shadowWarm.push({ obj, t: 2 }); };
+  // the copy is on a layer only the shadow camera sees: the main view must not draw it (that would upload every
+  // texture and compile the full shader in one frame; those go gradually through warm() and the upload queue)
+  const WARM_LAYER = 30;
+  R.warmShadow = (obj) => { if (obj.parent) return; obj.scale.setScalar(10); obj.traverse((o) => o.layers.set(WARM_LAYER)); sun.shadow.camera.layers.enable(WARM_LAYER); scene.add(obj); shadowWarm.push({ obj, t: 2 }); };
   // ...and their textures go up to the GPU one per frame, instead of all at once the first time someone is on screen
   function uploadQueued() { const t = texQueue.shift(); if (t) try { renderer.initTexture(t); } catch (e) { /* uploads on first use instead */ } }
   let carGlass, carChrome, carTrim, blobMat, crackMat;
