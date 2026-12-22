@@ -408,7 +408,8 @@
     for (let q = 0; q < edges.length; q++) {
       if ((q & 255) === 255 && performance.now() > rgDL) yield;
       const e = edges[q], rd = lines[e.li].rd; if (e.dead || rd.br || rd.rank < 3 || rd.rank > 7) continue;
-      const w = rd.w * S * 0.5 + 12; pave(e.a, e.b, w); pave(e.b, e.a, w);
+      // where buildings stand closer (old narrow streets) the walking line comes in towards the kerb (rd.pw: js/uktilework.js)
+      const w = Math.min(rd.w * S * 0.5 + 12, rd.pw != null ? rd.pw * S : 1e9); pave(e.a, e.b, w); pave(e.b, e.a, w);
     }
     for (let q = 0; q < joins.length; q += 2) { const a = joins[q], b = joins[q + 1]; if (a.un.length && b.un.length) { const w = Math.min(Math.max(...a.uw), Math.max(...b.uw)); pave(a, b, w); pave(b, a, w); } }
     yield;

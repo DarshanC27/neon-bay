@@ -33,6 +33,20 @@ var UKTileWork = (function () {
         if (Math.hypot(x - ax - bx * k, z - az - bz * k) < pad) return true; } }
       return false; };
   }
+  // How far from a road's centre its pavement walkers can go (metres; rd.pw), where buildings stand closer than the
+  // usual half the road plus 2 m: every 4 m along the road, both sides, the walking band's outer edge (+1.2 m) must
+  // be clear of walls. js/ukworld.js uses it for the people's walking line.
+  function paveWidths(r, hit) {
+    for (const rd of r.roadLines || []) {
+      const half = rd.w / 2, p = rd.p; let best = half + 2;
+      const clear = (m) => { for (let i = 0; i < p.length - 2; i += 2) { const ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az, l = Math.hypot(ex, ez); if (l < 0.5) continue;
+          const nx = -ez / l, nz = ex / l; for (let d = 2.5; d < l - 2.5; d += 4) { const x = ax + (ex * d) / l, z = az + (ez * d) / l;
+            if (hit(x + nx * (m + 1.2), z + nz * (m + 1.2), 0.25) || hit(x - nx * (m + 1.2), z - nz * (m + 1.2), 0.25)) return false; } }
+        return true; };
+      while (best > half + 0.5 && !clear(best)) best -= 0.5;
+      rd.pw = best;
+    }
+  }
   function junctions(r) { // road vertices shared by two or more road lines (or a line's own ends): kerbs stop short of these
     const cnt = new Map(), key = (x, z) => Math.round(x * 2) + "," + Math.round(z * 2), pts = [];
     for (const rd of r.roadLines || []) { if (rd.rank < 2) continue; const a = rd.p, seen = new Set();
@@ -275,7 +289,7 @@ var UKTileWork = (function () {
     street(r, mobile, K = 1, tile = null) {
       mob = !!mobile;
       const styles = tile && r.buildings && r.buildings.pos && r.buildings.pos.length ? styleBuildings(r, tile.z, tile.x, tile.y) : null;
-      const hit = wallGrid(r), nearJ = junctions(r), kerbs = kerbsFor(r, nearJ), pp = propsFor(r, hit), cs = r.T / K;
+      const hit = wallGrid(r); paveWidths(r, hit); const nearJ = junctions(r), kerbs = kerbsFor(r, nearJ), pp = propsFor(r, hit), cs = r.T / K;
       const cell = (x, z) => Math.min(K - 1, Math.max(0, Math.floor(z / cs))) * K + Math.min(K - 1, Math.max(0, Math.floor(x / cs)));
       const L0 = lampsFor(r), LC = []; for (let k = 0; k < K * K; k++) LC.push([]);
       for (let i = 0; i < L0.length; i += 3) if (!hit(L0[i], L0[i + 1], 0.8)) LC[cell(L0[i], L0[i + 1])].push(L0[i], L0[i + 1], L0[i + 2]); // no lamps inside buildings

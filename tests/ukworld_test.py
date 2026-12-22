@@ -46,14 +46,17 @@ with sync_playwright() as p:
     check("traffic spawns on real roads", n_ai >= 4, n_ai)
     time.sleep(6)
     TRJS = """(() => { const W = G.world, cars = G.cars.filter(c => c.driver === 'ai' && !c.wrecked); let moving = 0, left = 0, judged = 0, off = 0, inWall = 0;
-        for (const c of cars) { if (c.speed > 20) moving++; if (W.pointBlocked(c.x, c.y)) inWall++;
+        for (const c of cars) { if (c.speed > 20) moving++;
+          if (W.pointBlocked(c.x, c.y)) { /* a real road can pass under a building (an archway): only off its road counts */ const a = W.nodes[c.ai.from], z = W.nodes[c.ai.to];
+            let d = 1e9; if (a && z) { const bx = z.x - a.x, by = z.y - a.y, L2 = bx * bx + by * by || 1; let u = ((c.x - a.x) * bx + (c.y - a.y) * by) / L2; u = Math.max(0, Math.min(1, u)); d = Math.hypot(c.x - a.x - bx * u, c.y - a.y - by * u); }
+            if (d > Math.max(a && a.lw || 0, z && z.lw || 0) / 2 + 12) inWall++; }
           const f = W.nodes[c.ai.from], t = W.nodes[c.ai.to]; if (!f || !t || !(Math.min(f.lw, t.lw) > 0) || !t.nb.includes(f.id)) continue; /* one-way streets are driven down the middle */ const ex = t.x - f.x, ey = t.y - f.y, l = Math.hypot(ex, ey);
           const al = ((c.x - f.x) * ex + (c.y - f.y) * ey) / l; // judge mid-road only: near a junction cars are turning
           if (l < 120 || c.ai.rev > 0 || al < 70 || al > l - 70) continue; const side = (ex * (c.y - f.y) - ey * (c.x - f.x)) / l, head = (Math.cos(c.a) * ex + Math.sin(c.a) * ey) / l;
           if (Math.abs(side) > 60 || head < 0.9) { off++; continue; } judged++; if (side < -2) left++; }
         return { cars: cars.length, moving, left, judged, off, inWall }; })()"""
     tr = {"cars": 0, "moving": 0, "left": 0, "judged": 0, "off": 0, "inWall": 0}
-    for _ in range(5):  # sum over 5 snapshots a second apart: one snapshot judges too few cars to be reliable
+    for _ in range(12):  # sum over 12 snapshots a second apart: fewer judge too few cars to be reliable
         snap = pg.evaluate(TRJS)
         for k in ("left", "judged", "off", "inWall"): tr[k] += snap[k]
         tr["cars"], tr["moving"] = snap["cars"], snap["moving"]

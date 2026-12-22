@@ -35,7 +35,7 @@ try:
         check("each real body shares one skeleton and has fixed bounds", ppl["live"] > 0 and ppl["maxSkel"] == 1 and ppl["culled"], str(ppl))
         tex = []
         for i in range(6):
-            js("(() => { const ps = G.peds.filter(p => !p.keepTest && G.world.cityAt(p.x, p.y)); const p = ps[Math.floor(Math.random() * ps.length)]; G.player.x = p.x - 40; G.player.y = p.y; })()"); time.sleep(1.5)
+            js("(() => { const ps = G.peds.filter(p => !p.keepTest && G.world.cityAt(p.x, p.y)); const p = ps[Math.floor(Math.random() * ps.length)]; if (!p) return; G.player.x = p.x - 40; G.player.y = p.y; })()"); time.sleep(1.5)
             tex.append(js("G.render.renderer.info.memory.textures"))
         js("(() => { const p = G.peds.find(p => p.keepTest); G.player.x = p.x - 60; G.player.y = p.y; })()"); time.sleep(1)
         check("bodies are reused: GPU textures don't pile up between crowds", tex[-1] - tex[1] < 40 and js("G.people.pooled()") > 0, f"{tex} pooled {js('G.people.pooled()')}")
