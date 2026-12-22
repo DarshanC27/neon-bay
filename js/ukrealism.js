@@ -117,7 +117,9 @@
   function patchGround(mat) {
     if (mat.userData.uk) return; mat.userData.uk = true;
     mat.customProgramCacheKey = () => "ukground1";
-    mat.onBeforeCompile = (sh) => {
+    const base = mat.onBeforeCompile; // js/ukworld.js groundMat: the map with its sRGB decode; the grain and wet go after it
+    mat.onBeforeCompile = (sh, r) => {
+      base.call(mat, sh, r);
       sh.uniforms.ukDetail = { value: detail }; sh.uniforms.ukWet = U.wet;
       sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 ukWP;")
         .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nukWP = (modelMatrix * vec4(transformed, 1.0)).xz;");

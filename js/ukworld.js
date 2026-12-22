@@ -68,8 +68,10 @@
     const gg = new THREE.BufferGeometry();
     gg.setAttribute("position", new THREE.BufferAttribute(r.ground.pos, 3)); gg.setAttribute("uv", new THREE.BufferAttribute(r.ground.uv, 2));
     gg.setIndex(new THREE.BufferAttribute(r.ground.idx, 1)); gg.computeVertexNormals();
-    const tex = new THREE.Texture(r.texture); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.flipY = false; tex.needsUpdate = true;
-    const ground = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ map: tex })); ground.receiveShadow = true; group.add(ground);
+    // the ground picture goes up as plain data and is turned from sRGB to linear in the shader (groundMat): an sRGB
+    // texture upload is ~3x slower on laptop GPUs (a 1024 px tile 35 ms instead of 13), and it lands in one frame
+    const tex = new THREE.Texture(r.texture); tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.flipY = false; tex.needsUpdate = true;
+    const ground = new THREE.Mesh(gg, groundMat(tex)); ground.receiveShadow = true; group.add(ground);
     // buildings come in pieces (js/earth/osm_worker.js chunkMesh): each is shown when revealed and in reach (cullParts)
     for (const b of r.buildings.chunks || (r.buildings.idx && r.buildings.idx.length ? [r.buildings] : [])) {
       const bg = new THREE.BufferGeometry();
@@ -132,6 +134,19 @@
     }
   }
   function rehash() { segs.clear(); for (const t of tiles.values()) if (t.ready) placeSegs(t); }
+  function groundMat(tex) {
+    const m = new THREE.MeshLambertMaterial({ map: tex });
+    m.customProgramCacheKey = () => "ukground0";
+    m.onBeforeCompile = (sh) => { // the same as three's map step, with the sRGB decode the texture format no longer does
+      sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>", `#ifdef USE_MAP
+        vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+        vec3 ukS = sampledDiffuseColor.rgb;
+        diffuseColor *= vec4( mix( pow( ukS * 0.9478672986 + 0.0521327014, vec3( 2.4 ) ), ukS * 0.0773993808, vec3( lessThanEqual( ukS, vec3( 0.04045 ) ) ) ), sampledDiffuseColor.a );
+      #endif
+      // #include <map_fragment>`); // (kept as a marker: js/ukrealism.js adds its grain and wet look after it)
+    };
+    return m;
+  }
   function unplaceSegs(t) { // take one tile's walls out of the collision hash (cheaper than rebuilding it for every tile)
     for (const s of t.segs) {
       const cx0 = Math.floor(Math.min(s.x0, s.x1) / CELL), cx1 = Math.floor(Math.max(s.x0, s.x1) / CELL), cy0 = Math.floor(Math.min(s.y0, s.y1) / CELL), cy1 = Math.floor(Math.max(s.y0, s.y1) / CELL);
