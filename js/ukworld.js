@@ -13,6 +13,7 @@
   const pick = new URLSearchParams(location.search).get("world");
   const UK = (G.UK = pick ? pick === "uk" : navigator.onLine !== false && location.protocol !== "file:");
   if (!UK) return;
+  if (G.render.ukPlates) G.render.ukPlates();
   const W = G.world, P = G.player;
   const S = 6, Z = 14, C = 40075016.686, D2R = Math.PI / 180, R2D = 180 / Math.PI, CELL = 150; // CELL: collision grid in game units
   const lonToU = (lon) => (lon + 180) / 360;

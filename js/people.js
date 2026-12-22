@@ -12,6 +12,14 @@
   const CIVILIANS = ["athletic_man", "athletic_woman", "businesswoman", "elder", "beach_girl", "female_executive", "gamer"];
   const ROLE = { gang: ["gangster"], medic: ["paramedic"], police: ["police_officer_usa"] };
   const MEN = new Set(["athletic_man", "elder", "gamer", "gangster", "paramedic", "police_officer_usa"]);
+  // On the real UK map the police model is dressed as a British officer: a high-visibility yellow top over the dark
+  // trousers, and silver (not gold) badge and shoulder marks
+  const HIVIS = /^Fitted uniform (shirt|loose short sleeves|open sleeve hems|collar)$/, SILVER = /^(Police badge|Police nameplate|Epaulettes)$/;
+  function britishUniform(m) {
+    if (HIVIS.test(m.name)) { m.map = null; m.color.setRGB(0.85, 0.9, 0.05); m.roughness = 0.65; m.needsUpdate = true; }
+    else if (SILVER.test(m.name)) { m.color.setRGB(0.75, 0.77, 0.8); m.metalness = 0.8; }
+    else if (/^Uniform (chest pockets|pocket flaps)$/.test(m.name)) m.color.setRGB(0.7, 0.75, 0.04);
+  }
   P.CAST = CIVILIANS.concat(["gangster", "paramedic", "police_officer_usa"]);
   const cast = {}; let clips = {};
   const CLIP = { idle: "Idle", walk: "Walk", run: "Run", look: "Look around", phone: "Phone call", text: "Texting", talk: "Talk", wave: "Wave", drive: "Drive car", passenger: "Sit (passenger)" };
@@ -43,6 +51,7 @@
         if (o.isSkinnedMesh) { o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.7); o.frustumCulled = true; } else o.frustumCulled = false;
         const ms = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of ms) { m.envMapIntensity = G.AMBIENT_ENV || 0.42; if (m.transparent && m.alphaTest === 0) { m.alphaTest = 0.4; m.transparent = false; } } // hair cards: cut-out, no sorting
+        if (key === "police_officer_usa" && G.UK) for (const m of ms) britishUniform(m);
       }
     });
     let hipY = 0.94; scene.traverse((o) => { if (o.isBone && o.name === "Hips") hipY = o.position.y; });
@@ -58,6 +67,7 @@
     return list[Math.abs(h) % list.length];
   };
   P.has = (k) => !!cast[k];
+  P.template = (k) => cast[k] && cast[k].scene; // the loaded model (for tests and previews: clone it, don't add it)
 
   // ---- attach a real body to a procedural rig ----
   const MAP = [ // [bone, rig joint getter, child bone (for the segment direction), rig child joint getter]

@@ -15,6 +15,7 @@
   // ---------------- news feed ----------------
   let tickEl = null, tickT = 0, lastNewsAt = -99;
   D.headline = function (text, urgent) {
+    text = ukText(text);
     D.news.unshift({ text, hour: G.state.hour });
     if (D.news.length > 12) D.news.pop();
     if (!urgent && G.time - lastNewsAt < 25) return; // the ticker doesn't spam; the phone still keeps everything
@@ -25,7 +26,7 @@
       document.body.appendChild(tickEl);
       const st = document.createElement("style"); st.textContent = "body.photo #newsTicker,body.cine #newsTicker{visibility:hidden}"; document.head.appendChild(st);
     }
-    tickEl.innerHTML = `<span style="color:#ff3df2;letter-spacing:2px;margin-right:8px">BAY NEWS</span>`; tickEl.appendChild(document.createTextNode(text));
+    tickEl.innerHTML = `<span style="color:#ff3df2;letter-spacing:2px;margin-right:8px">${ukText("BAY NEWS")}</span>`; tickEl.appendChild(document.createTextNode(text));
     tickEl.style.transform = "translate(-50%,0)"; tickT = 8;
   };
   D.phone = function () {

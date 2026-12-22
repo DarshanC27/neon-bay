@@ -23,17 +23,18 @@
 
   // ---------- small text widgets ----------
   U.toast = function (text, color = "#fff") {
-    const el = document.createElement("div"); el.className = "toast"; el.style.borderLeftColor = color; el.textContent = text;
+    const el = document.createElement("div"); el.className = "toast"; el.style.borderLeftColor = color; el.textContent = ukText(text);
     $("toasts").appendChild(el); setTimeout(() => el.classList.add("out"), 3200); setTimeout(() => el.remove(), 3700);
   };
   U.banner = function (title, sub = "", color = "#19f5a0") {
+    title = ukText(title); sub = ukText(sub);
     const b = $("banner"); b.innerHTML = `<div class="bt" style="color:${color};text-shadow:0 0 30px ${color}">${title}</div><div class="bs">${sub}</div>`;
     b.classList.remove("show"); void b.offsetWidth; b.classList.add("show");
   };
   U.bigCount = function (t) { const b = $("bigcount"); b.textContent = t; b.classList.remove("show"); void b.offsetWidth; b.classList.add("show"); };
-  U.objective = function (t) { const o = $("objective"); if (o.textContent !== t) { o.textContent = t; o.classList.toggle("on", !!t); } };
+  U.objective = function (t) { t = ukText(t); const o = $("objective"); if (o.textContent !== t) { o.textContent = t; o.classList.toggle("on", !!t); } };
   let promptText = null;
-  U.prompt = function (t) { t = t || ""; if (t === promptText) return; promptText = t; const p = $("prompt"); if (t) { p.textContent = t; p.classList.add("on"); } else p.classList.remove("on"); };
+  U.prompt = function (t) { t = ukText(t || ""); if (t === promptText) return; promptText = t; const p = $("prompt"); if (t) { p.textContent = t; p.classList.add("on"); } else p.classList.remove("on"); };
   U.radio = function (name) { const r = $("radio"); r.textContent = name; r.classList.remove("show"); void r.offsetWidth; r.classList.add("show"); };
   let lastDistrict = "";
 
@@ -41,7 +42,7 @@
   let dlg = null;
   const PORTRAIT = { Vince: "🕴️", Kai: "😎", Marlo: "🦹" };
   U.dialog = function (lines, done) {
-    dlg = { lines, i: 0, ch: 0, done }; G.state.mode = "dialog";
+    dlg = { lines: lines.map(([who, text]) => [who, ukText(text)]), i: 0, ch: 0, done }; G.state.mode = "dialog";
     $("dialog").classList.add("on"); renderDlg();
   };
   function renderDlg() {
@@ -343,7 +344,7 @@
       d.onclick = () => { G.audio.sfx("click"); fn(); }; grid.appendChild(d);
     });
     U.phoneApps = apps;
-    U.phoneMenu = (t, items) => phoneMenu(t, items);
+    U.phoneMenu = (t, items) => phoneMenu(ukText(t), items.map((it) => (G.UK && typeof it.label === "string" ? Object.assign({}, it, { label: ukText(it.label) }) : it)));
   }
   let phoneSel = 0;
   U.togglePhone = function (on = !$("phone").classList.contains("on")) {

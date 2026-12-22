@@ -25,6 +25,8 @@ with sync_playwright() as p:
         for (let i = 0; i < c.length; i += 4 * 37) s.add((c[i] >> 4) + ',' + (c[i + 1] >> 4) + ',' + (c[i + 2] >> 4)); return s.size; })()""") > 6)
     # stage 6 moved the shops to real places (flagged uk); anything still at a grid-city spot stays off the map
     check("grid city's markers hidden", pg.evaluate("!G.ui.onMap({ x: 0, y: 0, icon: '?' })"))
+    check("money in pounds on the real map", pg.evaluate("fmtMoney(1234)") == "£1,234")
+    check("bay-city words swapped on screen", pg.evaluate("(() => { G.ui.toast('Saltwater Boys cleared +$400'); const t = [...document.querySelectorAll('.toast')].pop().textContent; return t; })()") == "Blackwater Crew cleared +£400")
     check("real-map shops shown", pg.evaluate("G.missions.shops().length > 0 && G.missions.shops().every((k) => G.ui.onMap(k))"))
     # waypoint on a road node ~400-700 m away that the road graph can reach (graph connectivity is tested in ukworld_test)
     pg.evaluate("""(() => { const W = G.world, P = G.player, a = W.nearestNode(P.x, P.y), seen = new Set([a.id]), q = [a.id];

@@ -24,7 +24,12 @@ function mulberry32(a) {
   };
 }
 const moneyCache = new Map(); // toLocaleString is slow, and the HUD asks for the same few amounts every frame
-const fmtMoney = (n) => { n = Math.floor(n); let s = moneyCache.get(n); if (s === undefined) { if (moneyCache.size > 400) moneyCache.clear(); s = "$" + n.toLocaleString("en-US"); moneyCache.set(n, s); } return s; };
+// pounds on the real UK map, dollars in the made-up grid city (G.UK is set by js/ukworld.js once the map is picked)
+const fmtMoney = (n) => { n = Math.floor(n); const cur = G.UK ? "£" : "$"; let s = moneyCache.get(n); if (s === undefined || s[0] !== cur) { if (moneyCache.size > 400) moneyCache.clear(); s = cur + n.toLocaleString("en-GB"); moneyCache.set(n, s); } return s; };
+// On the real UK map, words written for the made-up bay city are swapped as they reach the screen (toasts, banners,
+// dialog, prompts, news), so missions and story text keep one source
+const UK_WORDS = [[/Saltwater Boys/g, "Blackwater Crew"], [/Saltwater War/g, "Blackwater War"], [/Saltwater/g, "Blackwater"], [/\$(?=\d)/g, "£"], [/over the bay/g, "over the river"], [/Bay News/g, "City Wire"], [/BAY NEWS/g, "CITY WIRE"], [/\bBAY PD\b/g, "Met Police"]];
+const ukText = (s) => { if (!G.UK || typeof s !== "string") return s; for (const [re, to] of UK_WORDS) s = s.replace(re, to); return s; };
 
 // ---------- input ----------
 const Input = { keys: {}, pressed: {}, mouse: { x: 0, y: 0, down: false, clicked: false, rclicked: false } };

@@ -1341,6 +1341,11 @@
     g.lineWidth = 5; g.strokeStyle = "#b9bec6"; g.beginPath(); g.arc(64, 64, 60, 0, TAU); g.stroke(); g.fillStyle = "#9aa0a8"; g.beginPath(); g.arc(64, 64, 7, 0, TAU); g.fill();
   });
   const plateTex = canvasTex(128, 32, (g) => { g.fillStyle = "#f4f4f0"; g.fillRect(0, 0, 128, 32); g.strokeStyle = "#1d3557"; g.lineWidth = 3; g.strokeRect(2, 2, 124, 28); g.fillStyle = "#1d3557"; g.font = "bold 20px Bahnschrift, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("BAY·7K2", 64, 17); });
+  R.ukPlates = () => { // the real UK map: a British-style plate (yellow, blue side band, two letters, two digits, three letters)
+    const g = plateTex.image.getContext("2d"); g.fillStyle = "#f2c230"; g.fillRect(0, 0, 128, 32); g.fillStyle = "#1f4fa3"; g.fillRect(0, 0, 14, 32);
+    g.fillStyle = "#111"; g.font = "bold 19px Bahnschrift, Arial Narrow, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("LK71 RVX", 71, 17);
+    plateTex.needsUpdate = true;
+  };
   // wheel: a lathe-turned tyre (rounded sidewalls and tread shoulders) around a dished alloy face; the rim texture is
   // projected flat onto both faces, and the tread lands on its dark outer ring
   const wheelGeo = (() => {
